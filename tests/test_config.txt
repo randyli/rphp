@@ -1,0 +1,31 @@
+# Test Configuration
+# Format: filename:expected_output
+
+01_basic_arithmetic.php:30
+02_multiplication.php:15
+03_division.php:5
+04_if_true.php:100
+05_if_false.php:200
+06_comparisons.php:123
+07_logical_ops.php:12
+08_string_concat.php:HelloWorld
+09_nested_if.php:1
+10_multiple_echo.php:123
+11_array_basic.php:1
+12_array_assoc.php:Alice
+13_array_modify.php:10
+14_foreach_simple.php:12345
+15_foreach_keyvalue.php:010120230
+16_foreach_accumulate.php:60
+17_builtin_count.php:5
+18_builtin_string.php:11HelloWorld
+19_builtin_in_array.php:1
+20_builtin_case.php:HELLOhello
+21_explode_implode.php:3a-b-c
+22_array_merge.php:41234
+23_math_functions.php:101038
+24_trim.php:hello
+25_class_basic.php:99
+26_property_access.php:Bob 30
+27_constructor.php:50
+28_inheritance.php:Buddy Woof

@@ -1,0 +1,1039 @@
+use crate::error::ParseError;
+use crate::zend::ast::*;
+use crate::zend::lexer::{Token, TokenType};
+
+pub struct Parser {
+    tokens: Vec<Token>,
+    current: usize,
+}
+
+impl Parser {
+    pub fn new(tokens: Vec<Token>) -> Self {
+        Parser { tokens, current: 0 }
+    }
+
+    pub fn parse(&mut self) -> Result<Program, ParseError> {
+        let mut statements = Vec::new();
+
+        // 跳过 <?php 如果存在
+        if self.match_token(&TokenType::PhpOpen) {
+            self.advance();
+        }
+
+        while !self.is_at_end() && !self.check(&TokenType::Eof) {
+            statements.push(self.parse_statement()?);
+        }
+
+        Ok(Program { statements })
+    }
+
+    fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        match &self.current_token().token_type {
+            TokenType::Echo => self.parse_echo_statement(),
+            TokenType::If => self.parse_if_statement(),
+            TokenType::While => self.parse_while_statement(),
+            TokenType::For => self.parse_for_statement(),
+            TokenType::Foreach => self.parse_foreach_statement(),
+            TokenType::Function => self.parse_function_declaration(),
+            TokenType::Class => self.parse_class_declaration(),
+            TokenType::Return => self.parse_return_statement(),
+            TokenType::Break => {
+                let line = self.current_token().line as u32;
+                let column = self.current_token().column as u32;
+                self.advance();
+                self.consume(&TokenType::Semicolon, "Expected ';' after 'break'")?;
+                Ok(Statement {
+                    kind: StatementKind::Break,
+                    line,
+                    column,
+                })
+            }
+            TokenType::Continue => {
+                let line = self.current_token().line as u32;
+                let column = self.current_token().column as u32;
+                self.advance();
+                self.consume(&TokenType::Semicolon, "Expected ';' after 'continue'")?;
+                Ok(Statement {
+                    kind: StatementKind::Continue,
+                    line,
+                    column,
+                })
+            }
+            _ => self.parse_expression_statement(),
+        }
+    }
+
+    fn parse_echo_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'echo'
+        let mut exprs = vec![self.parse_expression()?];
+
+        while self.match_token(&TokenType::Comma) {
+            self.advance();
+            exprs.push(self.parse_expression()?);
+        }
+
+        self.consume(&TokenType::Semicolon, "Expected ';' after echo statement")?;
+        Ok(Statement {
+            kind: StatementKind::Echo(exprs),
+            line,
+            column,
+        })
+    }
+
+    fn parse_if_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'if'
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'if'")?;
+        let condition = self.parse_expression()?;
+        self.consume(&TokenType::CloseParen, "Expected ')' after condition")?;
+
+        let then_block = self.parse_block()?;
+
+        let mut elseif_blocks = Vec::new();
+        while self.match_token(&TokenType::Elseif) {
+            self.advance();
+            self.consume(&TokenType::OpenParen, "Expected '(' after 'elseif'")?;
+            let elseif_condition = self.parse_expression()?;
+            self.consume(&TokenType::CloseParen, "Expected ')' after condition")?;
+            let elseif_body = self.parse_block()?;
+            elseif_blocks.push((elseif_condition, elseif_body));
+        }
+
+        let else_block = if self.match_token(&TokenType::Else) {
+            self.advance();
+            Some(self.parse_block()?)
+        } else {
+            None
+        };
+
+        Ok(Statement {
+            kind: StatementKind::If {
+                condition,
+                then_block,
+                elseif_blocks,
+                else_block,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_while_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'while'
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'while'")?;
+        let condition = self.parse_expression()?;
+        self.consume(&TokenType::CloseParen, "Expected ')' after condition")?;
+
+        let body = self.parse_block()?;
+
+        Ok(Statement {
+            kind: StatementKind::While { condition, body },
+            line,
+            column,
+        })
+    }
+
+    fn parse_for_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'for'
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'for'")?;
+
+        let init = if self.match_token(&TokenType::Semicolon) {
+            None
+        } else {
+            Some(Box::new(self.parse_expression()?))
+        };
+        self.consume(&TokenType::Semicolon, "Expected ';' after for init")?;
+
+        let condition = if self.match_token(&TokenType::Semicolon) {
+            None
+        } else {
+            Some(Box::new(self.parse_expression()?))
+        };
+        self.consume(&TokenType::Semicolon, "Expected ';' after for condition")?;
+
+        let increment = if self.match_token(&TokenType::CloseParen) {
+            None
+        } else {
+            Some(Box::new(self.parse_expression()?))
+        };
+        self.consume(&TokenType::CloseParen, "Expected ')' after for clauses")?;
+
+        let body = self.parse_block()?;
+
+        Ok(Statement {
+            kind: StatementKind::For {
+                init,
+                condition,
+                increment,
+                body,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_foreach_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'foreach'
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'foreach'")?;
+
+        // 解析数组表达式
+        let array = self.parse_expression()?;
+
+        self.consume(&TokenType::As, "Expected 'as' in foreach")?;
+
+        // 检查是否有键 => 值的形式
+        let first_var = match &self.current_token().token_type {
+            TokenType::Variable(name) => {
+                let var_name = name.clone();
+                self.advance();
+                var_name
+            }
+            _ => return Err(self.error("Expected variable in foreach")),
+        };
+
+        let (key, value) = if self.match_token(&TokenType::DoubleArrow) {
+            // foreach ($arr as $key => $value)
+            self.advance();
+            let value_var = match &self.current_token().token_type {
+                TokenType::Variable(name) => {
+                    let var_name = name.clone();
+                    self.advance();
+                    var_name
+                }
+                _ => return Err(self.error("Expected value variable after '=>'")),
+            };
+            (Some(first_var), value_var)
+        } else {
+            // foreach ($arr as $value)
+            (None, first_var)
+        };
+
+        self.consume(&TokenType::CloseParen, "Expected ')' after foreach variables")?;
+
+        let body = self.parse_block()?;
+
+        Ok(Statement {
+            kind: StatementKind::Foreach {
+                array,
+                key,
+                value,
+                body,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_function_declaration(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'function'
+
+        let name = match &self.current_token().token_type {
+            TokenType::Identifier(n) => {
+                let name = n.clone();
+                self.advance();
+                name
+            }
+            _ => return Err(self.error("Expected function name")),
+        };
+
+        self.consume(&TokenType::OpenParen, "Expected '(' after function name")?;
+
+        let mut params = Vec::new();
+        if !self.match_token(&TokenType::CloseParen) {
+            loop {
+                match &self.current_token().token_type {
+                    TokenType::Variable(var_name) => {
+                        let param_name = var_name.clone();
+                        self.advance();
+                        params.push(Parameter {
+                            name: param_name,
+                            default_value: None,
+                        });
+                    }
+                    _ => return Err(self.error("Expected parameter name")),
+                }
+
+                if !self.match_token(&TokenType::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+        }
+
+        self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
+
+        let body = self.parse_block()?;
+
+        Ok(Statement {
+            kind: StatementKind::Function { name, params, body },
+            line,
+            column,
+        })
+    }
+
+    fn parse_class_declaration(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'class'
+
+        let name = match &self.current_token().token_type {
+            TokenType::Identifier(n) => {
+                let name = n.clone();
+                self.advance();
+                name
+            }
+            _ => return Err(self.error("Expected class name")),
+        };
+
+        // Check for 'extends' keyword
+        let parent = if self.match_token(&TokenType::Extends) {
+            self.advance(); // consume 'extends'
+            match &self.current_token().token_type {
+                TokenType::Identifier(parent_name) => {
+                    let parent = parent_name.clone();
+                    self.advance();
+                    Some(parent)
+                }
+                _ => return Err(self.error("Expected parent class name after 'extends'")),
+            }
+        } else {
+            None
+        };
+
+        self.consume(&TokenType::OpenBrace, "Expected '{' after class name")?;
+
+        let mut properties = Vec::new();
+        let mut methods = Vec::new();
+
+        while !self.match_token(&TokenType::CloseBrace) && !self.is_at_end() {
+            // 解析可见性修饰符
+            let visibility = match &self.current_token().token_type {
+                TokenType::Public => {
+                    self.advance();
+                    Visibility::Public
+                }
+                TokenType::Private => {
+                    self.advance();
+                    Visibility::Private
+                }
+                TokenType::Protected => {
+                    self.advance();
+                    Visibility::Protected
+                }
+                _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
+            };
+
+            // 检查是否是方法（function 关键字）或属性（$variable）
+            if self.match_token(&TokenType::Function) {
+                // 解析方法
+                self.advance(); // consume 'function'
+
+                let method_name = match &self.current_token().token_type {
+                    TokenType::Identifier(n) => {
+                        let name = n.clone();
+                        self.advance();
+                        name
+                    }
+                    _ => return Err(self.error("Expected method name")),
+                };
+
+                self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
+
+                let mut params = Vec::new();
+                if !self.match_token(&TokenType::CloseParen) {
+                    loop {
+                        match &self.current_token().token_type {
+                            TokenType::Variable(var_name) => {
+                                let param_name = var_name.clone();
+                                self.advance();
+                                params.push(Parameter {
+                                    name: param_name,
+                                    default_value: None,
+                                });
+                            }
+                            _ => return Err(self.error("Expected parameter name")),
+                        }
+
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                }
+
+                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
+
+                let body = self.parse_block()?;
+
+                methods.push(Method {
+                    visibility,
+                    name: method_name,
+                    params,
+                    body,
+                });
+            } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
+                // 解析属性
+                let prop_name = var_name.clone();
+                self.advance();
+
+                let default_value = if self.match_token(&TokenType::Assign) {
+                    self.advance();
+                    Some(self.parse_expression()?)
+                } else {
+                    None
+                };
+
+                self.consume(&TokenType::Semicolon, "Expected ';' after property declaration")?;
+
+                properties.push(Property {
+                    visibility,
+                    name: prop_name,
+                    default_value,
+                });
+            } else {
+                return Err(self.error("Expected method or property declaration"));
+            }
+        }
+
+        self.consume(&TokenType::CloseBrace, "Expected '}' after class body")?;
+
+        Ok(Statement {
+            kind: StatementKind::Class {
+                name,
+                parent,
+                properties,
+                methods,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_return_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'return'
+
+        let value = if self.match_token(&TokenType::Semicolon) {
+            None
+        } else {
+            Some(self.parse_expression()?)
+        };
+
+        self.consume(&TokenType::Semicolon, "Expected ';' after return statement")?;
+        Ok(Statement {
+            kind: StatementKind::Return(value),
+            line,
+            column,
+        })
+    }
+
+    fn parse_expression_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        let expr = self.parse_expression()?;
+        self.consume(&TokenType::Semicolon, "Expected ';' after expression")?;
+        Ok(Statement {
+            kind: StatementKind::Expression(expr),
+            line,
+            column,
+        })
+    }
+
+    fn parse_block(&mut self) -> Result<Vec<Statement>, ParseError> {
+        if self.match_token(&TokenType::OpenBrace) {
+            self.advance();
+            let mut statements = Vec::new();
+
+            while !self.match_token(&TokenType::CloseBrace) && !self.is_at_end() {
+                statements.push(self.parse_statement()?);
+            }
+
+            self.consume(&TokenType::CloseBrace, "Expected '}' after block")?;
+            Ok(statements)
+        } else {
+            // 单条语句
+            Ok(vec![self.parse_statement()?])
+        }
+    }
+
+    fn parse_expression(&mut self) -> Result<Expr, ParseError> {
+        self.parse_assignment()
+    }
+
+    fn parse_assignment(&mut self) -> Result<Expr, ParseError> {
+        let expr = self.parse_ternary()?;
+
+        if self.match_token(&TokenType::Assign) {
+            let line = expr.line;
+            let column = expr.column;
+            self.advance();
+            let value = self.parse_assignment()?;
+            return Ok(Expr {
+                kind: ExprKind::Assign {
+                    target: Box::new(expr),
+                    value: Box::new(value),
+                },
+                line,
+                column,
+            });
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_ternary(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.parse_logical_or()?;
+
+        if self.match_token(&TokenType::Question) {
+            let line = expr.line;
+            let column = expr.column;
+            self.advance();
+            let then_expr = self.parse_expression()?;
+            self.consume(&TokenType::Colon, "Expected ':' in ternary expression")?;
+            let else_expr = self.parse_expression()?;
+            expr = Expr {
+                kind: ExprKind::Ternary {
+                    condition: Box::new(expr),
+                    then_expr: Box::new(then_expr),
+                    else_expr: Box::new(else_expr),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_logical_or(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_logical_and()?;
+
+        while self.match_token(&TokenType::Or) {
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_logical_and()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Or,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_logical_and(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_equality()?;
+
+        while self.match_token(&TokenType::And) {
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_equality()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::And,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_equality(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_comparison()?;
+
+        loop {
+            let op = match &self.current_token().token_type {
+                TokenType::Eq => BinaryOp::Eq,
+                TokenType::NotEq => BinaryOp::NotEq,
+                TokenType::Identical => BinaryOp::Identical,
+                TokenType::NotIdentical => BinaryOp::NotIdentical,
+                _ => break,
+            };
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_comparison()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_comparison(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_concat()?;
+
+        loop {
+            let op = match &self.current_token().token_type {
+                TokenType::Lt => BinaryOp::Lt,
+                TokenType::Gt => BinaryOp::Gt,
+                TokenType::Le => BinaryOp::Le,
+                TokenType::Ge => BinaryOp::Ge,
+                _ => break,
+            };
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_concat()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_concat(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_additive()?;
+
+        while self.match_token(&TokenType::Concat) {
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_additive()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op: BinaryOp::Concat,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_additive(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_multiplicative()?;
+
+        loop {
+            let op = match &self.current_token().token_type {
+                TokenType::Plus => BinaryOp::Add,
+                TokenType::Minus => BinaryOp::Sub,
+                _ => break,
+            };
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_multiplicative()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_multiplicative(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_unary()?;
+
+        loop {
+            let op = match &self.current_token().token_type {
+                TokenType::Mul => BinaryOp::Mul,
+                TokenType::Div => BinaryOp::Div,
+                TokenType::Mod => BinaryOp::Mod,
+                _ => break,
+            };
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_unary()?;
+            left = Expr {
+                kind: ExprKind::Binary {
+                    left: Box::new(left),
+                    op,
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        let op = match &self.current_token().token_type {
+            TokenType::Not => UnaryOp::Not,
+            TokenType::Minus => UnaryOp::Minus,
+            TokenType::Plus => UnaryOp::Plus,
+            _ => return self.parse_postfix(),
+        };
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance();
+        let operand = self.parse_unary()?;
+        Ok(Expr {
+            kind: ExprKind::Unary {
+                op,
+                operand: Box::new(operand),
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
+        let mut expr = self.parse_primary()?;
+
+        loop {
+            match &self.current_token().token_type {
+                TokenType::OpenParen => {
+                    // 函数调用
+                    if let ExprKind::Variable(name) = &expr.kind {
+                        let name = name.clone();
+                        let line = expr.line;
+                        let column = expr.column;
+                        self.advance();
+                        let mut args = Vec::new();
+
+                        if !self.match_token(&TokenType::CloseParen) {
+                            loop {
+                                args.push(self.parse_expression()?);
+                                if !self.match_token(&TokenType::Comma) {
+                                    break;
+                                }
+                                self.advance();
+                            }
+                        }
+
+                        self.consume(&TokenType::CloseParen, "Expected ')' after arguments")?;
+                        expr = Expr {
+                            kind: ExprKind::Call { callee: name, args },
+                            line,
+                            column,
+                        };
+                    } else {
+                        return Err(self.error("Invalid function call"));
+                    }
+                }
+                TokenType::OpenBracket => {
+                    // 数组访问 $arr[index]
+                    let line = expr.line;
+                    let column = expr.column;
+                    self.advance();
+                    let index = self.parse_expression()?;
+                    self.consume(&TokenType::CloseBracket, "Expected ']' after array index")?;
+                    expr = Expr {
+                        kind: ExprKind::ArrayAccess {
+                            array: Box::new(expr),
+                            index: Box::new(index),
+                        },
+                        line,
+                        column,
+                    };
+                }
+                TokenType::ObjectOperator => {
+                    // 对象属性访问或方法调用 $obj->property 或 $obj->method()
+                    let line = expr.line;
+                    let column = expr.column;
+                    self.advance();
+                    let member_name = match &self.current_token().token_type {
+                        TokenType::Identifier(name) => {
+                            let name = name.clone();
+                            self.advance();
+                            name
+                        }
+                        _ => return Err(self.error("Expected property or method name after '->'")),
+                    };
+
+                    // 检查是否是方法调用（后面跟着括号）
+                    if self.match_token(&TokenType::OpenParen) {
+                        // 方法调用 $obj->method()
+                        self.advance();
+                        let mut args = Vec::new();
+
+                        if !self.match_token(&TokenType::CloseParen) {
+                            loop {
+                                args.push(self.parse_expression()?);
+                                if !self.match_token(&TokenType::Comma) {
+                                    break;
+                                }
+                                self.advance();
+                            }
+                        }
+
+                        self.consume(&TokenType::CloseParen, "Expected ')' after method arguments")?;
+                        expr = Expr {
+                            kind: ExprKind::MethodCall {
+                                object: Box::new(expr),
+                                method: member_name,
+                                args,
+                            },
+                            line,
+                            column,
+                        };
+                    } else {
+                        // 属性访问 $obj->property
+                        expr = Expr {
+                            kind: ExprKind::PropertyAccess {
+                                object: Box::new(expr),
+                                property: member_name,
+                            },
+                            line,
+                            column,
+                        };
+                    }
+                }
+                _ => break,
+            }
+        }
+
+        Ok(expr)
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+
+        match &self.current_token().token_type.clone() {
+            TokenType::True => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::Bool(true)),
+                    line,
+                    column,
+                })
+            }
+            TokenType::False => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::Bool(false)),
+                    line,
+                    column,
+                })
+            }
+            TokenType::Null => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::Null),
+                    line,
+                    column,
+                })
+            }
+            TokenType::LNumber(n) => {
+                let num = *n;
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::Long(num)),
+                    line,
+                    column,
+                })
+            }
+            TokenType::DNumber(n) => {
+                let num = *n;
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::Double(num)),
+                    line,
+                    column,
+                })
+            }
+            TokenType::String(s) => {
+                let string = s.clone();
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::String(string)),
+                    line,
+                    column,
+                })
+            }
+            TokenType::Variable(name) => {
+                let var_name = name.clone();
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Variable(var_name),
+                    line,
+                    column,
+                })
+            }
+            TokenType::Identifier(name) => {
+                let ident = name.clone();
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Variable(ident),
+                    line,
+                    column,
+                })
+            }
+            TokenType::OpenParen => {
+                self.advance();
+                let expr = self.parse_expression()?;
+                self.consume(&TokenType::CloseParen, "Expected ')' after expression")?;
+                Ok(expr)
+            }
+            TokenType::OpenBracket => {
+                // 数组字面量 [1, 2, 3] 或 ['key' => 'value']
+                self.parse_array_literal()
+            }
+            TokenType::New => {
+                // 对象创建 new ClassName()
+                self.advance(); // consume 'new'
+
+                let class_name = match &self.current_token().token_type {
+                    TokenType::Identifier(name) => {
+                        let name = name.clone();
+                        self.advance();
+                        name
+                    }
+                    _ => return Err(self.error("Expected class name after 'new'")),
+                };
+
+                self.consume(&TokenType::OpenParen, "Expected '(' after class name")?;
+
+                let mut args = Vec::new();
+                if !self.match_token(&TokenType::CloseParen) {
+                    loop {
+                        args.push(self.parse_expression()?);
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                }
+
+                self.consume(&TokenType::CloseParen, "Expected ')' after constructor arguments")?;
+
+                Ok(Expr {
+                    kind: ExprKind::New { class_name, args },
+                    line,
+                    column,
+                })
+            }
+            _ => Err(self.error("Expected expression")),
+        }
+    }
+
+    fn parse_array_literal(&mut self) -> Result<Expr, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.consume(&TokenType::OpenBracket, "Expected '['")?;
+
+        let mut elements = Vec::new();
+
+        if !self.match_token(&TokenType::CloseBracket) {
+            loop {
+                let first_expr = self.parse_expression()?;
+
+                // 检查是否是键值对 (key => value)
+                if self.match_token(&TokenType::DoubleArrow) {
+                    self.advance();
+                    let value = self.parse_expression()?;
+                    elements.push(crate::zend::ast::ArrayElement::KeyValue {
+                        key: first_expr,
+                        value,
+                    });
+                } else {
+                    elements.push(crate::zend::ast::ArrayElement::Value(first_expr));
+                }
+
+                if !self.match_token(&TokenType::Comma) {
+                    break;
+                }
+                self.advance();
+
+                // 允许尾随逗号
+                if self.match_token(&TokenType::CloseBracket) {
+                    break;
+                }
+            }
+        }
+
+        self.consume(&TokenType::CloseBracket, "Expected ']' after array elements")?;
+        Ok(Expr {
+            kind: ExprKind::ArrayLiteral { elements },
+            line,
+            column,
+        })
+    }
+
+    // 辅助方法
+    fn current_token(&self) -> &Token {
+        &self.tokens[self.current]
+    }
+
+    fn is_at_end(&self) -> bool {
+        self.current >= self.tokens.len()
+    }
+
+    fn advance(&mut self) {
+        if !self.is_at_end() {
+            self.current += 1;
+        }
+    }
+
+    fn check(&self, token_type: &TokenType) -> bool {
+        if self.is_at_end() {
+            return false;
+        }
+        std::mem::discriminant(&self.current_token().token_type)
+            == std::mem::discriminant(token_type)
+    }
+
+    fn match_token(&self, token_type: &TokenType) -> bool {
+        self.check(token_type)
+    }
+
+    fn consume(&mut self, token_type: &TokenType, message: &str) -> Result<(), ParseError> {
+        if self.check(token_type) {
+            self.advance();
+            Ok(())
+        } else {
+            Err(self.error(message))
+        }
+    }
+
+    fn error(&self, message: &str) -> ParseError {
+        let token = self.current_token();
+        ParseError::UnexpectedToken {
+            expected: message.to_string(),
+            found: format!("{:?}", token.token_type),
+            line: token.line,
+            column: token.column,
+        }
+    }
+}

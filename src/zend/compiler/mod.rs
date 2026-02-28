@@ -1,0 +1,830 @@
+pub mod opcode;
+
+pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
+
+use crate::error::CompileError;
+use crate::zend::ast::*;
+use crate::zend::types::Zval;
+
+pub struct Compiler {
+    instructions: Vec<Instruction>,
+    constants: Vec<Zval>,
+    functions: Vec<FunctionEntry>,
+    classes: Vec<ClassEntry>,
+    temp_counter: u32,
+}
+
+impl Compiler {
+    pub fn new() -> Self {
+        Compiler {
+            instructions: Vec::new(),
+            constants: Vec::new(),
+            functions: Vec::new(),
+            classes: Vec::new(),
+            temp_counter: 0,
+        }
+    }
+
+    pub fn compile(&mut self, program: &Program) -> Result<CompiledScript, CompileError> {
+        for stmt in &program.statements {
+            self.compile_statement(stmt)?;
+        }
+
+        Ok(CompiledScript {
+            instructions: self.instructions.clone(),
+            constants: self.constants.clone(),
+            functions: self.functions.clone(),
+            classes: self.classes.clone(),
+        })
+    }
+
+    fn compile_statement(&mut self, stmt: &Statement) -> Result<(), CompileError> {
+        match &stmt.kind {
+            StatementKind::Expression(expr) => {
+                self.compile_expr(expr)?;
+            }
+            StatementKind::Echo(exprs) => {
+                for expr in exprs {
+                    let tmp = self.compile_expr(expr)?;
+                    self.emit(
+                        Instruction::new(Opcode::Echo).with_operand1(Operand::Tmp(tmp)),
+                    );
+                }
+            }
+            StatementKind::If {
+                condition,
+                then_block,
+                elseif_blocks,
+                else_block,
+            } => {
+                self.compile_if(condition, then_block, elseif_blocks, else_block)?;
+            }
+            StatementKind::While { condition, body } => {
+                self.compile_while(condition, body)?;
+            }
+            StatementKind::For {
+                init,
+                condition,
+                increment,
+                body,
+            } => {
+                self.compile_for(init, condition, increment, body)?;
+            }
+            StatementKind::Function { name, params, body } => {
+                self.compile_function(name, params, body)?;
+            }
+            StatementKind::Return(value) => {
+                if let Some(expr) = value {
+                    let tmp = self.compile_expr(expr)?;
+                    self.emit(
+                        Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(tmp)),
+                    );
+                } else {
+                    self.emit(Instruction::new(Opcode::Return));
+                }
+            }
+            StatementKind::Foreach { array, key, value, body } => {
+                self.compile_foreach(array, key.as_deref(), value, body)?;
+            }
+            StatementKind::Class { name, parent, properties, methods } => {
+                self.compile_class(name, parent.as_deref(), properties, methods)?;
+            }
+            StatementKind::Break => {
+                // TODO: 实现 break 跳转逻辑
+            }
+            StatementKind::Continue => {
+                // TODO: 实现 continue 跳转逻辑
+            }
+        }
+        Ok(())
+    }
+
+    fn compile_if(
+        &mut self,
+        condition: &Expr,
+        then_block: &[Statement],
+        _elseif_blocks: &[(Expr, Vec<Statement>)],
+        else_block: &Option<Vec<Statement>>,
+    ) -> Result<(), CompileError> {
+        let cond_tmp = self.compile_expr(condition)?;
+
+        // JmpZ 跳转到 else/elseif 或结束
+        let jmpz_idx = self.instructions.len();
+        self.emit(
+            Instruction::new(Opcode::JmpZ)
+                .with_operand1(Operand::Tmp(cond_tmp))
+                .with_operand2(Operand::JumpTarget(0)), // 占位符
+        );
+
+        // 编译 then 块
+        for stmt in then_block {
+            self.compile_statement(stmt)?;
+        }
+
+        // 跳过 else 块
+        let jmp_end_idx = self.instructions.len();
+        self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0)));
+
+        // 更新 JmpZ 目标
+        let else_start = self.instructions.len();
+        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
+            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
+        }
+
+        // 编译 elseif 和 else 块（简化处理，暂不支持多个 elseif）
+        if let Some(else_stmts) = else_block {
+            for stmt in else_stmts {
+                self.compile_statement(stmt)?;
+            }
+        }
+
+        // 更新跳转到结束的目标
+        let end_idx = self.instructions.len();
+        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
+            self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
+        }
+
+        Ok(())
+    }
+
+    fn compile_while(
+        &mut self,
+        condition: &Expr,
+        body: &[Statement],
+    ) -> Result<(), CompileError> {
+        let loop_start = self.instructions.len();
+
+        let cond_tmp = self.compile_expr(condition)?;
+
+        let jmpz_idx = self.instructions.len();
+        self.emit(
+            Instruction::new(Opcode::JmpZ)
+                .with_operand1(Operand::Tmp(cond_tmp))
+                .with_operand2(Operand::JumpTarget(0)), // 占位符
+        );
+
+        for stmt in body {
+            self.compile_statement(stmt)?;
+        }
+
+        // 跳回循环开始
+        self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(loop_start)));
+
+        // 更新 JmpZ 目标
+        let loop_end = self.instructions.len();
+        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
+            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        Ok(())
+    }
+
+    fn compile_for(
+        &mut self,
+        init: &Option<Box<Expr>>,
+        condition: &Option<Box<Expr>>,
+        increment: &Option<Box<Expr>>,
+        body: &[Statement],
+    ) -> Result<(), CompileError> {
+        // 初始化
+        if let Some(init_expr) = init {
+            self.compile_expr(init_expr)?;
+        }
+
+        let loop_start = self.instructions.len();
+
+        // 条件
+        let cond_tmp = if let Some(cond_expr) = condition {
+            self.compile_expr(cond_expr)?
+        } else {
+            let tmp = self.alloc_temp();
+            let const_idx = self.add_constant(Zval::new_bool(true));
+            self.emit(
+                Instruction::new(Opcode::ConstBool)
+                    .with_operand1(Operand::Const(const_idx))
+                    .with_result(tmp),
+            );
+            tmp
+        };
+
+        let jmpz_idx = self.instructions.len();
+        self.emit(
+            Instruction::new(Opcode::JmpZ)
+                .with_operand1(Operand::Tmp(cond_tmp))
+                .with_operand2(Operand::JumpTarget(0)),
+        );
+
+        // 循环体
+        for stmt in body {
+            self.compile_statement(stmt)?;
+        }
+
+        // 增量
+        if let Some(inc_expr) = increment {
+            self.compile_expr(inc_expr)?;
+        }
+
+        // 跳回循环开始
+        self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(loop_start)));
+
+        // 更新 JmpZ 目标
+        let loop_end = self.instructions.len();
+        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
+            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        Ok(())
+    }
+
+    fn compile_foreach(
+        &mut self,
+        array: &Expr,
+        key: Option<&str>,
+        value: &str,
+        body: &[Statement],
+    ) -> Result<(), CompileError> {
+        // Compile the array expression
+        let array_tmp = self.compile_expr(array)?;
+
+        // Use a real variable for index tracking (not temp)
+        let index_var_name = format!("__foreach_idx_{}", self.temp_counter);
+
+        // Initialize index to 0
+        let zero_tmp = self.alloc_temp();
+        let zero_idx = self.add_constant(Zval::new_long(0));
+        self.emit(
+            Instruction::new(Opcode::ConstLong)
+                .with_operand1(Operand::Const(zero_idx))
+                .with_result(zero_tmp),
+        );
+        self.emit(
+            Instruction::new(Opcode::StoreVar)
+                .with_operand1(Operand::Var(index_var_name.clone()))
+                .with_operand2(Operand::Tmp(zero_tmp)),
+        );
+
+        let loop_start = self.instructions.len();
+
+        // Load current index
+        let index_tmp = self.alloc_temp();
+        self.emit(
+            Instruction::new(Opcode::LoadVar)
+                .with_operand1(Operand::Var(index_var_name.clone()))
+                .with_result(index_tmp),
+        );
+
+        // Fetch current element: $array[$index]
+        let element_tmp = self.alloc_temp();
+        self.emit(
+            Instruction::new(Opcode::ArrayFetch)
+                .with_operand1(Operand::Tmp(array_tmp))
+                .with_operand2(Operand::Tmp(index_tmp))
+                .with_result(element_tmp),
+        );
+
+        // Check if element is null (end of array)
+        let null_tmp = self.alloc_temp();
+        let null_idx = self.add_constant(Zval::new_null());
+        self.emit(
+            Instruction::new(Opcode::ConstNull)
+                .with_operand1(Operand::Const(null_idx))
+                .with_result(null_tmp),
+        );
+
+        let is_null_tmp = self.alloc_temp();
+        self.emit(
+            Instruction::new(Opcode::IsIdentical)
+                .with_operand1(Operand::Tmp(element_tmp))
+                .with_operand2(Operand::Tmp(null_tmp))
+                .with_result(is_null_tmp),
+        );
+
+        // If element is null, exit loop
+        let jmpnz_idx = self.instructions.len();
+        self.emit(
+            Instruction::new(Opcode::JmpNZ)
+                .with_operand1(Operand::Tmp(is_null_tmp))
+                .with_operand2(Operand::JumpTarget(0)), // placeholder
+        );
+
+        // Store element in value variable
+        self.emit(
+            Instruction::new(Opcode::StoreVar)
+                .with_operand1(Operand::Var(value.to_string()))
+                .with_operand2(Operand::Tmp(element_tmp)),
+        );
+
+        // Store key if specified
+        if let Some(key_name) = key {
+            self.emit(
+                Instruction::new(Opcode::StoreVar)
+                    .with_operand1(Operand::Var(key_name.to_string()))
+                    .with_operand2(Operand::Tmp(index_tmp)),
+            );
+        }
+
+        // Execute loop body
+        for stmt in body {
+            self.compile_statement(stmt)?;
+        }
+
+        // Increment index: index = index + 1
+        let current_index_tmp = self.alloc_temp();
+        self.emit(
+            Instruction::new(Opcode::LoadVar)
+                .with_operand1(Operand::Var(index_var_name.clone()))
+                .with_result(current_index_tmp),
+        );
+
+        let one_tmp = self.alloc_temp();
+        let one_idx = self.add_constant(Zval::new_long(1));
+        self.emit(
+            Instruction::new(Opcode::ConstLong)
+                .with_operand1(Operand::Const(one_idx))
+                .with_result(one_tmp),
+        );
+
+        let new_index_tmp = self.alloc_temp();
+        self.emit(
+            Instruction::new(Opcode::Add)
+                .with_operand1(Operand::Tmp(current_index_tmp))
+                .with_operand2(Operand::Tmp(one_tmp))
+                .with_result(new_index_tmp),
+        );
+
+        self.emit(
+            Instruction::new(Opcode::StoreVar)
+                .with_operand1(Operand::Var(index_var_name.clone()))
+                .with_operand2(Operand::Tmp(new_index_tmp)),
+        );
+
+        // Jump back to loop start
+        self.emit(
+            Instruction::new(Opcode::Jmp)
+                .with_operand1(Operand::JumpTarget(loop_start)),
+        );
+
+        // Update JmpNZ target to exit
+        let loop_end = self.instructions.len();
+        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpnz_idx].operand2 {
+            self.instructions[jmpnz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        Ok(())
+    }
+
+    fn compile_function(
+        &mut self,
+        name: &str,
+        params: &[Parameter],
+        body: &[Statement],
+    ) -> Result<(), CompileError> {
+        let mut func_compiler = Compiler::new();
+
+        for stmt in body {
+            func_compiler.compile_statement(stmt)?;
+        }
+
+        // 如果函数没有显式 return，添加一个返回 null
+        func_compiler.emit(Instruction::new(Opcode::Return));
+
+        let func_entry = FunctionEntry {
+            name: name.to_string(),
+            params: params.iter().map(|p| p.name.clone()).collect(),
+            instructions: func_compiler.instructions,
+            constants: func_compiler.constants,
+        };
+
+        self.functions.push(func_entry);
+        Ok(())
+    }
+
+    fn compile_class(
+        &mut self,
+        name: &str,
+        parent: Option<&str>,
+        properties: &[Property],
+        methods: &[Method],
+    ) -> Result<(), CompileError> {
+        let mut compiled_properties = Vec::new();
+        let mut compiled_methods = Vec::new();
+
+        // Compile properties with default values
+        for prop in properties {
+            let default_value = if let Some(expr) = &prop.default_value {
+                // Create a mini compiler for constant expressions
+                let mut prop_compiler = Compiler::new();
+                let _tmp = prop_compiler.compile_expr(expr)?;
+                // Extract the constant if it's a literal
+                if !prop_compiler.constants.is_empty() {
+                    Some(prop_compiler.constants[0].clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            compiled_properties.push(ClassProperty {
+                name: prop.name.clone(),
+                visibility: prop.visibility,
+                default_value,
+            });
+        }
+
+        // Compile methods
+        for method in methods {
+            let mut method_compiler = Compiler::new();
+
+            for stmt in &method.body {
+                method_compiler.compile_statement(stmt)?;
+            }
+
+            // Add implicit return if no explicit return
+            method_compiler.emit(Instruction::new(Opcode::Return));
+
+            compiled_methods.push(ClassMethod {
+                name: method.name.clone(),
+                visibility: method.visibility,
+                params: method.params.iter().map(|p| p.name.clone()).collect(),
+                instructions: method_compiler.instructions,
+                constants: method_compiler.constants,
+            });
+        }
+
+        let class_entry = ClassEntry {
+            name: name.to_string(),
+            parent: parent.map(|p| p.to_string()),
+            properties: compiled_properties,
+            methods: compiled_methods,
+        };
+
+        self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_expr(&mut self, expr: &Expr) -> Result<u32, CompileError> {
+        match &expr.kind {
+            ExprKind::Literal(lit) => {
+                let const_idx = self.add_constant(self.literal_to_zval(lit));
+                let tmp = self.alloc_temp();
+                let opcode = match lit {
+                    Literal::Null => Opcode::ConstNull,
+                    Literal::Bool(_) => Opcode::ConstBool,
+                    Literal::Long(_) => Opcode::ConstLong,
+                    Literal::Double(_) => Opcode::ConstDouble,
+                    Literal::String(_) => Opcode::ConstString,
+                };
+                self.emit(
+                    Instruction::new(opcode)
+                        .with_operand1(Operand::Const(const_idx))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
+            ExprKind::Variable(name) => {
+                let tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::LoadVar)
+                        .with_operand1(Operand::Var(name.clone()))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
+            ExprKind::Binary { left, op, right } => {
+                let left_tmp = self.compile_expr(left)?;
+                let right_tmp = self.compile_expr(right)?;
+                let result_tmp = self.alloc_temp();
+
+                let opcode = match op {
+                    BinaryOp::Add => Opcode::Add,
+                    BinaryOp::Sub => Opcode::Sub,
+                    BinaryOp::Mul => Opcode::Mul,
+                    BinaryOp::Div => Opcode::Div,
+                    BinaryOp::Mod => Opcode::Mod,
+                    BinaryOp::Eq => Opcode::IsEqual,
+                    BinaryOp::NotEq => Opcode::IsNotEqual,
+                    BinaryOp::Identical => Opcode::IsIdentical,
+                    BinaryOp::NotIdentical => Opcode::IsNotIdentical,
+                    BinaryOp::Lt => Opcode::IsLess,
+                    BinaryOp::Gt => Opcode::IsGreater,
+                    BinaryOp::Le => Opcode::IsLessOrEqual,
+                    BinaryOp::Ge => Opcode::IsGreaterOrEqual,
+                    BinaryOp::And => Opcode::BoolAnd,
+                    BinaryOp::Or => Opcode::BoolOr,
+                    BinaryOp::Concat => Opcode::Concat,
+                };
+
+                self.emit(
+                    Instruction::new(opcode)
+                        .with_operand1(Operand::Tmp(left_tmp))
+                        .with_operand2(Operand::Tmp(right_tmp))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::Unary { op, operand } => {
+                let operand_tmp = self.compile_expr(operand)?;
+                let result_tmp = self.alloc_temp();
+
+                let opcode = match op {
+                    UnaryOp::Not => Opcode::BoolNot,
+                    UnaryOp::Minus => {
+                        // -x 编译为 0 - x
+                        let zero_tmp = self.alloc_temp();
+                        let const_idx = self.add_constant(Zval::new_long(0));
+                        self.emit(
+                            Instruction::new(Opcode::ConstLong)
+                                .with_operand1(Operand::Const(const_idx))
+                                .with_result(zero_tmp),
+                        );
+                        self.emit(
+                            Instruction::new(Opcode::Sub)
+                                .with_operand1(Operand::Tmp(zero_tmp))
+                                .with_operand2(Operand::Tmp(operand_tmp))
+                                .with_result(result_tmp),
+                        );
+                        return Ok(result_tmp);
+                    }
+                    UnaryOp::Plus => return Ok(operand_tmp), // +x 就是 x
+                };
+
+                self.emit(
+                    Instruction::new(opcode)
+                        .with_operand1(Operand::Tmp(operand_tmp))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::Assign { target, value } => {
+                let value_tmp = self.compile_expr(value)?;
+
+                match &target.kind {
+                    ExprKind::Variable(var_name) => {
+                        self.emit(
+                            Instruction::new(Opcode::StoreVar)
+                                .with_operand1(Operand::Var(var_name.clone()))
+                                .with_operand2(Operand::Tmp(value_tmp)),
+                        );
+                        Ok(value_tmp)
+                    }
+                    ExprKind::ArrayAccess { array, index } => {
+                        // 数组元素赋值 $arr[index] = value
+                        let array_tmp = self.compile_expr(array)?;
+                        let index_tmp = self.compile_expr(index)?;
+
+                        // ArrayStore: array_tmp[index_tmp] = value_tmp
+                        // 使用result存储array_tmp
+                        self.emit(
+                            Instruction::new(Opcode::ArrayStore)
+                                .with_operand1(Operand::Tmp(index_tmp))
+                                .with_operand2(Operand::Tmp(value_tmp))
+                                .with_result(array_tmp),
+                        );
+                        Ok(value_tmp)
+                    }
+                    ExprKind::PropertyAccess { object, property } => {
+                        // 对象属性赋值 $obj->property = value
+                        let object_tmp = self.compile_expr(object)?;
+                        let property_idx = self.add_constant(Zval::new_string(property.clone()));
+
+                        // StoreProperty: object_tmp->property = value_tmp
+                        self.emit(
+                            Instruction::new(Opcode::StoreProperty)
+                                .with_operand1(Operand::Tmp(object_tmp))
+                                .with_operand2(Operand::Const(property_idx))
+                                .with_result(value_tmp),
+                        );
+                        Ok(value_tmp)
+                    }
+                    _ => Err(CompileError::UndefinedVariable(
+                        "Invalid assignment target".to_string(),
+                    ))
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                // 初始化函数调用
+                self.emit(
+                    Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(callee.clone())),
+                );
+
+                // 传递参数
+                for arg in args {
+                    let arg_tmp = self.compile_expr(arg)?;
+                    self.emit(Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)));
+                }
+
+                // 执行调用
+                let result_tmp = self.alloc_temp();
+                self.emit(Instruction::new(Opcode::DoFcall).with_result(result_tmp));
+
+                Ok(result_tmp)
+            }
+            ExprKind::Ternary {
+                condition,
+                then_expr,
+                else_expr,
+            } => {
+                let cond_tmp = self.compile_expr(condition)?;
+                let result_tmp = self.alloc_temp();
+
+                let jmpz_idx = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::JmpZ)
+                        .with_operand1(Operand::Tmp(cond_tmp))
+                        .with_operand2(Operand::JumpTarget(0)),
+                );
+
+                // Then 分支
+                let then_tmp = self.compile_expr(then_expr)?;
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Tmp(result_tmp))
+                        .with_operand2(Operand::Tmp(then_tmp)),
+                );
+
+                let jmp_end_idx = self.instructions.len();
+                self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0)));
+
+                // Else 分支
+                let else_start = self.instructions.len();
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
+                    self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
+                }
+
+                let else_tmp = self.compile_expr(else_expr)?;
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Tmp(result_tmp))
+                        .with_operand2(Operand::Tmp(else_tmp)),
+                );
+
+                let end_idx = self.instructions.len();
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
+                    self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
+                }
+
+                Ok(result_tmp)
+            }
+            ExprKind::ArrayLiteral { elements } => {
+                // 创建空数组
+                let array_tmp = self.alloc_temp();
+                self.emit(Instruction::new(Opcode::InitArray).with_result(array_tmp));
+
+                // 添加元素
+                for element in elements {
+                    match element {
+                        crate::zend::ast::ArrayElement::Value(value_expr) => {
+                            let value_tmp = self.compile_expr(value_expr)?;
+                            self.emit(
+                                Instruction::new(Opcode::AddArrayElement)
+                                    .with_operand1(Operand::Tmp(array_tmp))
+                                    .with_operand2(Operand::Tmp(value_tmp)),
+                            );
+                        }
+                        crate::zend::ast::ArrayElement::KeyValue { key, value } => {
+                            let key_tmp = self.compile_expr(key)?;
+                            let value_tmp = self.compile_expr(value)?;
+                            // 使用三个操作数：array, key, value
+                            // 由于Instruction只有两个operand，我们需要用result存储array
+                            self.emit(
+                                Instruction::new(Opcode::AddArrayKeyValue)
+                                    .with_operand1(Operand::Tmp(key_tmp))
+                                    .with_operand2(Operand::Tmp(value_tmp))
+                                    .with_result(array_tmp),
+                            );
+                        }
+                    }
+                }
+
+                Ok(array_tmp)
+            }
+            ExprKind::ArrayAccess { array, index } => {
+                let array_tmp = self.compile_expr(array)?;
+                let index_tmp = self.compile_expr(index)?;
+                let result_tmp = self.alloc_temp();
+
+                self.emit(
+                    Instruction::new(Opcode::ArrayFetch)
+                        .with_operand1(Operand::Tmp(array_tmp))
+                        .with_operand2(Operand::Tmp(index_tmp))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::New { class_name, args } => {
+                // Create new object first
+                let result_tmp = self.alloc_temp();
+                let class_name_idx = self.add_constant(Zval::new_string(class_name.clone()));
+
+                self.emit(
+                    Instruction::new(Opcode::NewObject)
+                        .with_operand1(Operand::Const(class_name_idx))
+                        .with_result(result_tmp),
+                );
+
+                // If there are constructor arguments, call __construct
+                if !args.is_empty() {
+                    // Initialize constructor call first
+                    let constructor_name_idx = self.add_constant(Zval::new_string("__construct".to_string()));
+
+                    self.emit(
+                        Instruction::new(Opcode::InitMethod)
+                            .with_operand1(Operand::Tmp(result_tmp))
+                            .with_operand2(Operand::Const(constructor_name_idx)),
+                    );
+
+                    // Then send arguments
+                    for arg in args {
+                        let arg_tmp = self.compile_expr(arg)?;
+                        self.emit(
+                            Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                        );
+                    }
+
+                    // Execute constructor (ignore return value)
+                    let _ignored_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::DoMethodCall)
+                            .with_operand1(Operand::Literal(args.len() as i64))
+                            .with_result(_ignored_tmp),
+                    );
+                }
+
+                Ok(result_tmp)
+            }
+            ExprKind::PropertyAccess { object, property } => {
+                let object_tmp = self.compile_expr(object)?;
+                let result_tmp = self.alloc_temp();
+                let property_idx = self.add_constant(Zval::new_string(property.clone()));
+
+                self.emit(
+                    Instruction::new(Opcode::FetchProperty)
+                        .with_operand1(Operand::Tmp(object_tmp))
+                        .with_operand2(Operand::Const(property_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::MethodCall { object, method, args } => {
+                let object_tmp = self.compile_expr(object)?;
+
+                // Initialize method call first
+                let method_idx = self.add_constant(Zval::new_string(method.clone()));
+
+                self.emit(
+                    Instruction::new(Opcode::InitMethod)
+                        .with_operand1(Operand::Tmp(object_tmp))
+                        .with_operand2(Operand::Const(method_idx)),
+                );
+
+                // Then send arguments
+                for arg in args {
+                    let arg_tmp = self.compile_expr(arg)?;
+                    self.emit(
+                        Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                    );
+                }
+
+                // Execute method call
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::DoMethodCall)
+                        .with_operand1(Operand::Literal(args.len() as i64))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+        }
+    }
+
+    fn literal_to_zval(&self, lit: &Literal) -> Zval {
+        match lit {
+            Literal::Null => Zval::new_null(),
+            Literal::Bool(b) => Zval::new_bool(*b),
+            Literal::Long(l) => Zval::new_long(*l),
+            Literal::Double(d) => Zval::new_double(*d),
+            Literal::String(s) => Zval::new_string(s.clone()),
+        }
+    }
+
+    fn emit(&mut self, instruction: Instruction) {
+        self.instructions.push(instruction);
+    }
+
+    fn alloc_temp(&mut self) -> u32 {
+        let tmp = self.temp_counter;
+        self.temp_counter += 1;
+        tmp
+    }
+
+    fn add_constant(&mut self, value: Zval) -> usize {
+        self.constants.push(value);
+        self.constants.len() - 1
+    }
+}

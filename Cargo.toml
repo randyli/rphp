@@ -1,0 +1,20 @@
+[package]
+name = "rphp"
+version = "0.1.0"
+edition = "2021"
+authors = ["RPHP Contributors"]
+description = "A PHP interpreter written in Rust"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[dev-dependencies]
+
+[[bin]]
+name = "rphp"
+path = "src/main.rs"
+
+[lib]
+name = "rphp"
+path = "src/lib.rs"
+
