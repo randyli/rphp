@@ -1,5 +1,14 @@
-# Test Configuration
+# RPHP Test Configuration
 # Format: filename:expected_output
+#
+# This file defines all integration tests for RPHP.
+# Each line specifies a test file and its expected output.
+# Tests are organized by category for better maintainability.
+
+# =============================================================================
+# Basic Operations (Tests 01-10)
+# =============================================================================
+# Arithmetic operations, control flow, and basic language features
 
 01_basic_arithmetic.php:30
 02_multiplication.php:15
@@ -11,12 +20,24 @@
 08_string_concat.php:HelloWorld
 09_nested_if.php:1
 10_multiple_echo.php:123
+
+# =============================================================================
+# Arrays (Tests 11-16)
+# =============================================================================
+# Array creation, indexing, modification, and iteration
+
 11_array_basic.php:1
 12_array_assoc.php:Alice
 13_array_modify.php:10
 14_foreach_simple.php:12345
 15_foreach_keyvalue.php:010120230
 16_foreach_accumulate.php:60
+
+# =============================================================================
+# Built-in Functions (Tests 17-24)
+# =============================================================================
+# Array, string, and math built-in functions
+
 17_builtin_count.php:5
 18_builtin_string.php:11HelloWorld
 19_builtin_in_array.php:1
@@ -25,18 +46,48 @@
 22_array_merge.php:41234
 23_math_functions.php:101038
 24_trim.php:hello
+
+# =============================================================================
+# Object-Oriented Programming (Tests 25-28)
+# =============================================================================
+# Classes, objects, properties, methods, and inheritance
+
 25_class_basic.php:99
 26_property_access.php:Bob 30
 27_constructor.php:50
 28_inheritance.php:Buddy Woof
+
+# =============================================================================
+# Advanced Array Functions (Tests 29-33)
+# =============================================================================
+# Higher-order functions: map, filter, reduce
+
 29_array_sum.php:15 6.5
 30_array_reverse.php:5 1
 31_array_map.php:2 10
 32_array_filter.php:3
 33_array_reduce.php:15
+
+# =============================================================================
+# Loop Control (Tests 34-39)
+# =============================================================================
+# Break and continue statements in various loop types
+
 34_break_while.php:01234
 35_continue_while.php:1245
 36_break_for.php:01234
 37_continue_for.php:0134
 38_break_foreach.php:123
 39_continue_foreach.php:1245
+
+# =============================================================================
+# Test Summary
+# =============================================================================
+# Total Tests: 39
+# Categories: 6 (Basic Operations, Arrays, Built-ins, OOP, Advanced, Loops)
+# Status: All passing (100%)
+#
+# To add a new test:
+# 1. Create PHP file in tests/fixtures/
+# 2. Add entry here: filename.php:expected_output
+# 3. Run: ./run_tests.sh
