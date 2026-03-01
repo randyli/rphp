@@ -1287,6 +1287,65 @@ impl ZendVM {
                 }
             }
 
+            "array_sum" => {
+                if args.len() != 1 {
+                    return Err(RuntimeError::new(
+                        "array_sum() expects exactly 1 parameter".to_string(),
+                        lineno
+                    ));
+                }
+
+                match &args[0].value {
+                    ZvalValue::Array(arr) => {
+                        let arr_ref = arr.borrow();
+                        let mut sum = 0i64;
+                        let mut has_float = false;
+                        let mut float_sum = 0.0f64;
+
+                        for i in 0..arr_ref.len() {
+                            let key = crate::zend::types::ArrayKey::Long(i as i64);
+                            if let Some(val) = arr_ref.get(&key) {
+                                match &val.value {
+                                    ZvalValue::Long(n) => {
+                                        if has_float {
+                                            float_sum += *n as f64;
+                                        } else {
+                                            sum += n;
+                                        }
+                                    }
+                                    ZvalValue::Double(f) => {
+                                        if !has_float {
+                                            float_sum = sum as f64;
+                                            has_float = true;
+                                        }
+                                        float_sum += f;
+                                    }
+                                    ZvalValue::Bool(b) => {
+                                        let val = if *b { 1 } else { 0 };
+                                        if has_float {
+                                            float_sum += val as f64;
+                                        } else {
+                                            sum += val;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+
+                        if has_float {
+                            Ok(Some(Zval::new_double(float_sum)))
+                        } else {
+                            Ok(Some(Zval::new_long(sum)))
+                        }
+                    }
+                    _ => Err(RuntimeError::new(
+                        "array_sum() expects parameter 1 to be array".to_string(),
+                        lineno
+                    ))
+                }
+            }
+
             _ => Ok(None) // Not a built-in function
         }
     }
