@@ -4,3 +4,4 @@ Cargo.lock
 *.php
 !tests/**/*.php
 .DS_Store
+\._*
