@@ -31,3 +31,6 @@
 28_inheritance.php:Buddy Woof
 29_array_sum.php:15 6.5
 30_array_reverse.php:5 1
+31_array_map.php:2 10
+32_array_filter.php:3
+33_array_reduce.php:15

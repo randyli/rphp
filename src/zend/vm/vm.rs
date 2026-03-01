@@ -19,6 +19,7 @@ pub struct ZendVM {
 
 struct ExecutionFrame {
     instructions: Vec<Instruction>,
+    constants: Vec<Zval>,  // Function-specific constants
     pc: usize,
     symbol_table: HashMap<String, Zval>,
     temp_vars: Vec<Zval>,
@@ -45,6 +46,7 @@ impl ExecutionFrame {
     fn new() -> Self {
         ExecutionFrame {
             instructions: Vec::new(),
+            constants: Vec::new(),
             pc: 0,
             symbol_table: HashMap::new(),
             temp_vars: Vec::new(),
@@ -69,7 +71,7 @@ impl ZendVM {
 
     pub fn execute(&mut self, script: CompiledScript) -> Result<(), RuntimeError> {
         // 初始化
-        self.constants = script.constants;
+        self.constants = script.constants.clone();
 
         // 注册函数
         for func in script.functions {
@@ -82,6 +84,7 @@ impl ZendVM {
         }
 
         self.current_frame.instructions = script.instructions;
+        self.current_frame.constants = script.constants;  // Set frame constants
 
         // 执行主循环
         self.run()
@@ -111,7 +114,7 @@ impl ZendVM {
 
             Opcode::ConstLong | Opcode::ConstDouble | Opcode::ConstString | Opcode::ConstBool | Opcode::ConstNull => {
                 if let Some(Operand::Const(idx)) = inst.operand1 {
-                    let value = self.constants[idx].clone();
+                    let value = self.current_frame.constants[idx].clone();
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, value);
                     }
@@ -488,7 +491,7 @@ impl ZendVM {
                 if let (Some(Operand::Const(class_name_idx)), Some(result_idx)) =
                     (&inst.operand1, inst.result)
                 {
-                    let class_name_zval = self.constants[*class_name_idx].clone();
+                    let class_name_zval = self.current_frame.constants[*class_name_idx].clone();
                     let class_name = class_name_zval.to_string();
 
                     // 查找类定义
@@ -535,7 +538,7 @@ impl ZendVM {
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let obj = self.get_temp(*obj_idx, inst.lineno)?;
-                    let prop_name_zval = self.constants[*prop_name_idx].clone();
+                    let prop_name_zval = self.current_frame.constants[*prop_name_idx].clone();
                     let prop_name = prop_name_zval.to_string();
 
                     if let ZvalValue::Object(obj_rc) = &obj.value {
@@ -560,7 +563,7 @@ impl ZendVM {
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let obj = self.get_temp(*obj_idx, inst.lineno)?;
-                    let prop_name_zval = self.constants[*prop_name_idx].clone();
+                    let prop_name_zval = self.current_frame.constants[*prop_name_idx].clone();
                     let prop_name = prop_name_zval.to_string();
                     let value = self.get_temp(value_idx, inst.lineno)?;
 
@@ -582,7 +585,7 @@ impl ZendVM {
                     (&inst.operand1, &inst.operand2)
                 {
                     let obj = self.get_temp(*obj_idx, inst.lineno)?;
-                    let method_name_zval = self.constants[*method_name_idx].clone();
+                    let method_name_zval = self.current_frame.constants[*method_name_idx].clone();
                     let method_name = method_name_zval.to_string();
 
                     self.current_frame.pending_method_call = Some(PendingMethodCall {
@@ -839,6 +842,7 @@ impl ZendVM {
         // 创建新的执行帧
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
+        new_frame.constants = method.constants;  // Set method's constants
 
         // 绑定 $this 变量
         new_frame.symbol_table.insert("this".to_string(), object);
@@ -850,11 +854,9 @@ impl ZendVM {
             }
         }
 
-        // 保存当前帧和常量池，切换到新帧和方法的常量池
+        // 保存当前帧，切换到新帧
         let old_frame = std::mem::replace(&mut self.current_frame, new_frame);
         self.call_stack.push(old_frame);
-
-        let old_constants = std::mem::replace(&mut self.constants, method.constants);
 
         // 执行方法
         self.run()?;
@@ -862,8 +864,7 @@ impl ZendVM {
         // 获取返回值（在恢复帧之前）
         let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
 
-        // 恢复调用者帧和常量池
-        self.constants = old_constants;
+        // 恢复调用者帧
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
         }
@@ -894,6 +895,7 @@ impl ZendVM {
 
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func_entry.instructions.clone();
+        new_frame.constants = func_entry.constants.clone();  // Set function's constants
 
         for (param_name, arg_val) in func_entry.params.iter().zip(args.iter()) {
             new_frame.symbol_table.insert(param_name.clone(), arg_val.clone());
@@ -1427,6 +1429,201 @@ impl ZendVM {
                         lineno
                     ))
                 }
+            }
+
+            "array_map" => {
+                if args.len() != 2 {
+                    return Err(RuntimeError::new(
+                        "array_map() expects exactly 2 parameters".to_string(),
+                        lineno
+                    ));
+                }
+
+                let func_name = match &args[0].value {
+                    ZvalValue::String(s) => s.borrow().val.clone(),
+                    _ => return Err(RuntimeError::new(
+                        "array_map() expects parameter 1 to be a valid callback".to_string(),
+                        lineno
+                    )),
+                };
+
+                let array = match &args[1].value {
+                    ZvalValue::Array(arr) => arr.clone(),
+                    _ => return Err(RuntimeError::new(
+                        "array_map() expects parameter 2 to be array".to_string(),
+                        lineno
+                    )),
+                };
+
+                if !self.functions.contains_key(func_name.as_str()) {
+                    return Err(RuntimeError::new(
+                        format!("array_map(): callback function '{}' not found", func_name),
+                        lineno
+                    ));
+                }
+
+                let mut result = crate::zend::types::ZendArray::new();
+
+                // Collect all values first to avoid borrow issues
+                let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
+                    let arr_ref = array.borrow();
+                    let mut vals = Vec::new();
+                    for i in 0..arr_ref.len() {
+                        let key = crate::zend::types::ArrayKey::Long(i as i64);
+                        if let Some(val) = arr_ref.get(&key) {
+                            vals.push((key, val.clone()));
+                        }
+                    }
+                    vals
+                };
+
+                // Now call the function for each value
+                for (key, val) in values {
+                    let mapped_val = self.call_user_function(&func_name, vec![val.clone()])?;
+                    result.insert(key, mapped_val);
+                }
+
+                Ok(Some(Zval {
+                    value: ZvalValue::Array(std::rc::Rc::new(std::cell::RefCell::new(result))),
+                    type_info: crate::zend::types::ZvalType::Array,
+                    refcount: 1,
+                    is_ref: false,
+                }))
+            }
+
+            "array_filter" => {
+                if args.is_empty() || args.len() > 2 {
+                    return Err(RuntimeError::new(
+                        "array_filter() expects 1 or 2 parameters".to_string(),
+                        lineno
+                    ));
+                }
+
+                let array = match &args[0].value {
+                    ZvalValue::Array(arr) => arr.clone(),
+                    _ => return Err(RuntimeError::new(
+                        "array_filter() expects parameter 1 to be array".to_string(),
+                        lineno
+                    )),
+                };
+
+                let mut result = crate::zend::types::ZendArray::new();
+
+                if args.len() == 1 {
+                    // No callback, filter by truthiness
+                    let arr_ref = array.borrow();
+                    for i in 0..arr_ref.len() {
+                        let key = crate::zend::types::ArrayKey::Long(i as i64);
+                        if let Some(val) = arr_ref.get(&key) {
+                            if val.to_bool() {
+                                result.insert(key, val.clone());
+                            }
+                        }
+                    }
+                } else {
+                    // With callback
+                    let func_name = match &args[1].value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new(
+                            "array_filter() expects parameter 2 to be a valid callback".to_string(),
+                            lineno
+                        )),
+                    };
+
+                    if !self.functions.contains_key(func_name.as_str()) {
+                        return Err(RuntimeError::new(
+                            format!("array_filter(): callback function '{}' not found", func_name),
+                            lineno
+                        ));
+                    }
+
+                    // Collect all values first to avoid borrow issues
+                    let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
+                        let arr_ref = array.borrow();
+                        let mut vals = Vec::new();
+                        for i in 0..arr_ref.len() {
+                            let key = crate::zend::types::ArrayKey::Long(i as i64);
+                            if let Some(val) = arr_ref.get(&key) {
+                                vals.push((key, val.clone()));
+                            }
+                        }
+                        vals
+                    };
+
+                    for (key, val) in values {
+                        let filter_result = self.call_user_function(&func_name, vec![val.clone()])?;
+                        if filter_result.to_bool() {
+                            result.insert(key, val);
+                        }
+                    }
+                }
+
+                Ok(Some(Zval {
+                    value: ZvalValue::Array(std::rc::Rc::new(std::cell::RefCell::new(result))),
+                    type_info: crate::zend::types::ZvalType::Array,
+                    refcount: 1,
+                    is_ref: false,
+                }))
+            }
+
+            "array_reduce" => {
+                if args.len() < 2 || args.len() > 3 {
+                    return Err(RuntimeError::new(
+                        "array_reduce() expects 2 or 3 parameters".to_string(),
+                        lineno
+                    ));
+                }
+
+                let array = match &args[0].value {
+                    ZvalValue::Array(arr) => arr.clone(),
+                    _ => return Err(RuntimeError::new(
+                        "array_reduce() expects parameter 1 to be array".to_string(),
+                        lineno
+                    )),
+                };
+
+                let func_name = match &args[1].value {
+                    ZvalValue::String(s) => s.borrow().val.clone(),
+                    _ => return Err(RuntimeError::new(
+                        "array_reduce() expects parameter 2 to be a valid callback".to_string(),
+                        lineno
+                    )),
+                };
+
+                if !self.functions.contains_key(func_name.as_str()) {
+                    return Err(RuntimeError::new(
+                        format!("array_reduce(): callback function '{}' not found", func_name),
+                        lineno
+                    ));
+                }
+
+                let mut accumulator = if args.len() == 3 {
+                    args[2].clone()
+                } else {
+                    Zval::new_null()
+                };
+
+                // Collect all values first to avoid borrow issues
+                let values: Vec<Zval> = {
+                    let arr_ref = array.borrow();
+                    let mut vals = Vec::new();
+                    for i in 0..arr_ref.len() {
+                        let key = crate::zend::types::ArrayKey::Long(i as i64);
+                        if let Some(val) = arr_ref.get(&key) {
+                            vals.push(val.clone());
+                        }
+                    }
+                    vals
+                };
+
+                for val in values {
+                    accumulator = self.call_user_function(
+                        &func_name,
+                        vec![accumulator, val]
+                    )?;
+                }
+
+                Ok(Some(accumulator))
             }
 
             _ => Ok(None) // Not a built-in function
