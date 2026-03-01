@@ -6,6 +6,13 @@ use crate::error::CompileError;
 use crate::zend::ast::*;
 use crate::zend::types::Zval;
 
+/// 循环上下文，用于跟踪 break/continue 的跳转目标
+struct LoopContext {
+    continue_target: usize,  // continue 跳转的目标位置（循环条件或increment）
+    break_positions: Vec<usize>,  // 需要 patch 的 break 指令位置
+    continue_positions: Vec<usize>,  // 需要 patch 的 continue 指令位置（用于 for 循环）
+}
+
 pub struct Compiler {
     instructions: Vec<Instruction>,
     constants: Vec<Zval>,
@@ -13,6 +20,7 @@ pub struct Compiler {
     classes: Vec<ClassEntry>,
     temp_counter: u32,
     current_line: u32,
+    loop_stack: Vec<LoopContext>,  // 循环栈，支持嵌套循环
 }
 
 impl Compiler {
@@ -24,6 +32,7 @@ impl Compiler {
             classes: Vec::new(),
             temp_counter: 0,
             current_line: 1,
+            loop_stack: Vec::new(),
         }
     }
 
@@ -94,10 +103,34 @@ impl Compiler {
                 self.compile_class(name, parent.as_deref(), properties, methods)?;
             }
             StatementKind::Break => {
-                // TODO: 实现 break 跳转逻辑
+                if self.loop_stack.is_empty() {
+                    return Err(CompileError::InvalidBreak);
+                }
+                // 记录 break 指令的位置，稍后需要 patch 跳转目标
+                let break_pos = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::Break)
+                        .with_operand1(Operand::JumpTarget(0))  // 占位符，稍后 patch
+                );
+                // 将 break 位置添加到当前循环的 break_positions
+                if let Some(loop_ctx) = self.loop_stack.last_mut() {
+                    loop_ctx.break_positions.push(break_pos);
+                }
             }
             StatementKind::Continue => {
-                // TODO: 实现 continue 跳转逻辑
+                if self.loop_stack.is_empty() {
+                    return Err(CompileError::InvalidContinue);
+                }
+                // 记录 continue 指令的位置，稍后可能需要 patch
+                let continue_pos = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::Continue)
+                        .with_operand1(Operand::JumpTarget(0))  // 占位符
+                );
+                // 将 continue 位置添加到当前循环的 continue_positions
+                if let Some(loop_ctx) = self.loop_stack.last_mut() {
+                    loop_ctx.continue_positions.push(continue_pos);
+                }
             }
         }
         Ok(())
@@ -158,6 +191,13 @@ impl Compiler {
     ) -> Result<(), CompileError> {
         let loop_start = self.instructions.len();
 
+        // 压入循环上下文
+        self.loop_stack.push(LoopContext {
+            continue_target: loop_start,  // continue 跳回循环开始
+            break_positions: Vec::new(),
+            continue_positions: Vec::new(),
+        });
+
         let cond_tmp = self.compile_expr(condition)?;
 
         let jmpz_idx = self.instructions.len();
@@ -178,6 +218,22 @@ impl Compiler {
         let loop_end = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
             self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        // 弹出循环上下文，patch 所有 break 和 continue 指令
+        if let Some(loop_ctx) = self.loop_stack.pop() {
+            // Patch break 指令
+            for break_pos in loop_ctx.break_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
+                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
+                }
+            }
+            // Patch continue 指令
+            for continue_pos in loop_ctx.continue_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
+                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(loop_start));
+                }
+            }
         }
 
         Ok(())
@@ -218,12 +274,21 @@ impl Compiler {
                 .with_operand2(Operand::JumpTarget(0)),
         );
 
+        // 压入循环上下文（continue_target 稍后更新）
+        self.loop_stack.push(LoopContext {
+            continue_target: 0,  // 占位符，稍后更新
+            break_positions: Vec::new(),
+            continue_positions: Vec::new(),
+        });
+
         // 循环体
         for stmt in body {
             self.compile_statement(stmt)?;
         }
 
-        // 增量
+        // 增量部分（continue 应该跳到这里）
+        let increment_pos = self.instructions.len();
+
         if let Some(inc_expr) = increment {
             self.compile_expr(inc_expr)?;
         }
@@ -235,6 +300,23 @@ impl Compiler {
         let loop_end = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
             self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        // 弹出循环上下文，patch break 和 continue 指令
+        if let Some(loop_ctx) = self.loop_stack.pop() {
+            // Patch break 指令
+            for break_pos in loop_ctx.break_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
+                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
+                }
+            }
+
+            // Patch continue 指令 - 跳到 increment 位置
+            for continue_pos in loop_ctx.continue_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
+                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
+                }
+            }
         }
 
         Ok(())
@@ -268,6 +350,13 @@ impl Compiler {
         );
 
         let loop_start = self.instructions.len();
+
+        // 压入循环上下文
+        self.loop_stack.push(LoopContext {
+            continue_target: 0,  // 稍后更新为 increment 位置
+            break_positions: Vec::new(),
+            continue_positions: Vec::new(),
+        });
 
         // Load current index
         let index_tmp = self.alloc_temp();
@@ -332,7 +421,9 @@ impl Compiler {
             self.compile_statement(stmt)?;
         }
 
-        // Increment index: index = index + 1
+        // Increment index: index = index + 1 (continue 应该跳到这里)
+        let increment_pos = self.instructions.len();
+
         let current_index_tmp = self.alloc_temp();
         self.emit(
             Instruction::new(Opcode::LoadVar)
@@ -372,6 +463,23 @@ impl Compiler {
         let loop_end = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpnz_idx].operand2 {
             self.instructions[jmpnz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
+        }
+
+        // 弹出循环上下文，patch break 和 continue 指令
+        if let Some(loop_ctx) = self.loop_stack.pop() {
+            // Patch break 指令
+            for break_pos in loop_ctx.break_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
+                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
+                }
+            }
+
+            // Patch continue 指令 - 跳到 increment 位置
+            for continue_pos in loop_ctx.continue_positions {
+                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
+                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
+                }
+            }
         }
 
         Ok(())

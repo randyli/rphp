@@ -42,6 +42,8 @@ pub enum Opcode {
     Jmp,
     JmpZ,
     JmpNZ,
+    Break,      // 跳出循环
+    Continue,   // 继续下一次循环
 
     // 函数调用
     InitFcall,

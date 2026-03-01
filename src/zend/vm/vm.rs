@@ -414,6 +414,20 @@ impl ZendVM {
                 }
             }
 
+            Opcode::Break => {
+                // Break 跳转到循环结束位置
+                if let Some(Operand::JumpTarget(target)) = inst.operand1 {
+                    self.current_frame.pc = target;
+                }
+            }
+
+            Opcode::Continue => {
+                // Continue 跳转到循环继续位置（循环开始或increment）
+                if let Some(Operand::JumpTarget(target)) = inst.operand1 {
+                    self.current_frame.pc = target;
+                }
+            }
+
             Opcode::JmpZ => {
                 if let (Some(Operand::Tmp(tmp_idx)), Some(Operand::JumpTarget(target))) =
                     (&inst.operand1, &inst.operand2)

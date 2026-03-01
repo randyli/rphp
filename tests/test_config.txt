@@ -34,3 +34,9 @@
 31_array_map.php:2 10
 32_array_filter.php:3
 33_array_reduce.php:15
+34_break_while.php:01234
+35_continue_while.php:1245
+36_break_for.php:01234
+37_continue_for.php:0134
+38_break_foreach.php:123
+39_continue_foreach.php:1245

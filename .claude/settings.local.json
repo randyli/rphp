@@ -1,12 +1,11 @@
 {
   "permissions": {
     "allow": [
-      "Bash(cargo init --name rphp)",
-      "Bash(cargo build)",
-      "Bash(cargo run test_if.php)",
-      "Bash(cargo run test_while.php)",
-      "Bash(cargo run tests/fixtures/01_basic_arithmetic.php)",
-      "Bash(RPHP_DEBUG=1 cargo run tests/fixtures/test_function.php)"
+      "Bash(cargo run tests/fixtures/37_error_undefined_var.php)",
+      "Bash(cargo run tests/fixtures/38_error_division_by_zero.php)",
+      "Bash(./target/debug/rphp tests/fixtures/38_error_division_by_zero.php)",
+      "Bash(RPHP_DEBUG=1 cargo run tests/fixtures/debug_double2.php)",
+      "Bash(./target/release/rphp tests/fixtures/18_builtin_string.php)"
     ],
     "deny": [],
     "ask": []
