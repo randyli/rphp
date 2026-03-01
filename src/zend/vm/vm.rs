@@ -120,7 +120,7 @@ impl ZendVM {
 
             Opcode::LoadVar => {
                 if let Some(Operand::Var(name)) = inst.operand1 {
-                    let value = self.get_var(&name)?;
+                    let value = self.get_var(&name, inst.lineno)?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, value);
                     }
@@ -131,7 +131,7 @@ impl ZendVM {
                 if let (Some(Operand::Var(name)), Some(Operand::Tmp(tmp_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let value = self.get_temp(*tmp_idx)?;
+                    let value = self.get_temp(*tmp_idx, inst.lineno)?;
                     if std::env::var("RPHP_DEBUG").is_ok() {
                         eprintln!("[DEBUG] StoreVar {} <- {:?}", name, value);
                     }
@@ -143,8 +143,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = self.add_values(&left, &right)?;
 
                     if let Some(result_idx) = inst.result {
@@ -157,8 +157,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = self.sub_values(&left, &right)?;
 
                     if let Some(result_idx) = inst.result {
@@ -171,8 +171,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = self.mul_values(&left, &right)?;
 
                     if let Some(result_idx) = inst.result {
@@ -185,9 +185,9 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
-                    let result = self.div_values(&left, &right)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
+                    let result = self.div_values(&left, &right, inst.lineno)?;
 
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
@@ -199,12 +199,12 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let l = left.to_long();
                     let r = right.to_long();
                     if r == 0 {
-                        return Err(RuntimeError::DivisionByZero);
+                        return Err(RuntimeError::new("Division by zero".to_string(), inst.lineno));
                     }
                     let result = Zval::new_long(l % r);
 
@@ -219,9 +219,9 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
-                    let result = self.compare_values(&left, &right, inst.opcode)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
+                    let result = self.compare_values(&left, &right, inst.opcode, inst.lineno)?;
 
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
@@ -231,7 +231,7 @@ impl ZendVM {
 
             Opcode::BoolNot => {
                 if let Some(Operand::Tmp(operand_idx)) = inst.operand1 {
-                    let operand = self.get_temp(operand_idx)?;
+                    let operand = self.get_temp(operand_idx, inst.lineno)?;
                     let result = Zval::new_bool(!operand.to_bool());
 
                     if let Some(result_idx) = inst.result {
@@ -244,8 +244,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = Zval::new_bool(left.to_bool() && right.to_bool());
 
                     if let Some(result_idx) = inst.result {
@@ -258,8 +258,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = Zval::new_bool(left.to_bool() || right.to_bool());
 
                     if let Some(result_idx) = inst.result {
@@ -272,8 +272,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let left = self.get_temp(*left_idx)?;
-                    let right = self.get_temp(*right_idx)?;
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
                     let result = Zval::new_string(left.to_string() + &right.to_string());
 
                     if let Some(result_idx) = inst.result {
@@ -284,7 +284,7 @@ impl ZendVM {
 
             Opcode::Echo => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
-                    let value = self.get_temp(tmp_idx)?;
+                    let value = self.get_temp(tmp_idx, inst.lineno)?;
                     if std::env::var("RPHP_DEBUG").is_ok() {
                         eprintln!("[DEBUG] Echo value: {:?}", value);
                     }
@@ -305,16 +305,16 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(array_idx)), Some(Operand::Tmp(value_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let value = self.get_temp(*value_idx)?;
-                    let array = self.get_temp(*array_idx)?;
+                    let value = self.get_temp(*value_idx, inst.lineno)?;
+                    let array = self.get_temp(*array_idx, inst.lineno)?;
 
                     if let ZvalValue::Array(arr_rc) = &array.value {
                         arr_rc.borrow_mut().push(value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "array".to_string(),
-                            found: format!("{:?}", array.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected array, found {:?}", array.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -325,9 +325,9 @@ impl ZendVM {
                 if let (Some(result_idx), Some(Operand::Tmp(key_idx)), Some(Operand::Tmp(value_idx))) =
                     (inst.result, &inst.operand1, &inst.operand2)
                 {
-                    let key_zval = self.get_temp(*key_idx)?;
-                    let value = self.get_temp(*value_idx)?;
-                    let array = self.get_temp(result_idx)?;
+                    let key_zval = self.get_temp(*key_idx, inst.lineno)?;
+                    let value = self.get_temp(*value_idx, inst.lineno)?;
+                    let array = self.get_temp(result_idx, inst.lineno)?;
 
                     // 将key转换为ArrayKey
                     let key = match &key_zval.value {
@@ -339,10 +339,10 @@ impl ZendVM {
                     if let ZvalValue::Array(arr_rc) = &array.value {
                         arr_rc.borrow_mut().insert(key, value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "array".to_string(),
-                            found: format!("{:?}", array.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected array, found {:?}", array.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -352,8 +352,8 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(array_idx)), Some(Operand::Tmp(index_idx)), Some(result_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
-                    let index_zval = self.get_temp(*index_idx)?;
-                    let array = self.get_temp(*array_idx)?;
+                    let index_zval = self.get_temp(*index_idx, inst.lineno)?;
+                    let array = self.get_temp(*array_idx, inst.lineno)?;
 
                     // 将index转换为ArrayKey
                     let key = match &index_zval.value {
@@ -368,10 +368,10 @@ impl ZendVM {
                             .unwrap_or_else(|| Zval::new_null());
                         self.set_temp(result_idx, value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "array".to_string(),
-                            found: format!("{:?}", array.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected array, found {:?}", array.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -382,9 +382,9 @@ impl ZendVM {
                 if let (Some(result_idx), Some(Operand::Tmp(index_idx)), Some(Operand::Tmp(value_idx))) =
                     (inst.result, &inst.operand1, &inst.operand2)
                 {
-                    let index_zval = self.get_temp(*index_idx)?;
-                    let value = self.get_temp(*value_idx)?;
-                    let array = self.get_temp(result_idx)?;
+                    let index_zval = self.get_temp(*index_idx, inst.lineno)?;
+                    let value = self.get_temp(*value_idx, inst.lineno)?;
+                    let array = self.get_temp(result_idx, inst.lineno)?;
 
                     // 将index转换为ArrayKey
                     let key = match &index_zval.value {
@@ -396,10 +396,10 @@ impl ZendVM {
                     if let ZvalValue::Array(arr_rc) = &array.value {
                         arr_rc.borrow_mut().insert(key, value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "array".to_string(),
-                            found: format!("{:?}", array.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected array, found {:?}", array.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -414,7 +414,7 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(tmp_idx)), Some(Operand::JumpTarget(target))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let value = self.get_temp(*tmp_idx)?;
+                    let value = self.get_temp(*tmp_idx, inst.lineno)?;
                     if !value.to_bool() {
                         self.current_frame.pc = *target;
                     }
@@ -425,7 +425,7 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(tmp_idx)), Some(Operand::JumpTarget(target))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let value = self.get_temp(*tmp_idx)?;
+                    let value = self.get_temp(*tmp_idx, inst.lineno)?;
                     if value.to_bool() {
                         self.current_frame.pc = *target;
                     }
@@ -443,7 +443,7 @@ impl ZendVM {
 
             Opcode::SendVal => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
-                    let value = self.get_temp(tmp_idx)?;
+                    let value = self.get_temp(tmp_idx, inst.lineno)?;
                     // Try to add to method call first, then function call
                     if let Some(ref mut method_call) = self.current_frame.pending_method_call {
                         method_call.args.push(value);
@@ -455,7 +455,7 @@ impl ZendVM {
 
             Opcode::DoFcall => {
                 if let Some(call) = self.current_frame.pending_call.take() {
-                    let result = self.call_function(&call.function_name, call.args)?;
+                    let result = self.call_function(&call.function_name, call.args, inst.lineno)?;
                     if std::env::var("RPHP_DEBUG").is_ok() {
                         eprintln!("[DEBUG] DoFcall got return value: {:?}", result);
                     }
@@ -467,7 +467,7 @@ impl ZendVM {
 
             Opcode::Return => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
-                    let value = self.get_temp(tmp_idx)?;
+                    let value = self.get_temp(tmp_idx, inst.lineno)?;
                     if std::env::var("RPHP_DEBUG").is_ok() {
                         eprintln!("[DEBUG] Return setting return_value to: {:?}", value);
                     }
@@ -521,7 +521,10 @@ impl ZendVM {
 
                         self.set_temp(result_idx, obj);
                     } else {
-                        return Err(RuntimeError::UndefinedClass(class_name));
+                        return Err(RuntimeError::new(
+                            format!("Class '{}' not found", class_name),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -531,7 +534,7 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(result_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
-                    let obj = self.get_temp(*obj_idx)?;
+                    let obj = self.get_temp(*obj_idx, inst.lineno)?;
                     let prop_name_zval = self.constants[*prop_name_idx].clone();
                     let prop_name = prop_name_zval.to_string();
 
@@ -542,10 +545,10 @@ impl ZendVM {
                             .unwrap_or_else(|| Zval::new_null());
                         self.set_temp(result_idx, value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "object".to_string(),
-                            found: format!("{:?}", obj.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected object, found {:?}", obj.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -556,19 +559,19 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(value_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
-                    let obj = self.get_temp(*obj_idx)?;
+                    let obj = self.get_temp(*obj_idx, inst.lineno)?;
                     let prop_name_zval = self.constants[*prop_name_idx].clone();
                     let prop_name = prop_name_zval.to_string();
-                    let value = self.get_temp(value_idx)?;
+                    let value = self.get_temp(value_idx, inst.lineno)?;
 
                     if let ZvalValue::Object(obj_rc) = &obj.value {
                         let mut obj_ref = obj_rc.borrow_mut();
                         obj_ref.set_property(prop_name, value);
                     } else {
-                        return Err(RuntimeError::TypeError {
-                            expected: "object".to_string(),
-                            found: format!("{:?}", obj.type_info),
-                        });
+                        return Err(RuntimeError::new(
+                            format!("Type error: expected object, found {:?}", obj.type_info),
+                            inst.lineno
+                    ));
                     }
                 }
             }
@@ -578,7 +581,7 @@ impl ZendVM {
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(method_name_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
-                    let obj = self.get_temp(*obj_idx)?;
+                    let obj = self.get_temp(*obj_idx, inst.lineno)?;
                     let method_name_zval = self.constants[*method_name_idx].clone();
                     let method_name = method_name_zval.to_string();
 
@@ -593,7 +596,7 @@ impl ZendVM {
             Opcode::DoMethodCall => {
                 // 执行方法调用
                 if let Some(method_call) = self.current_frame.pending_method_call.take() {
-                    let result = self.call_method(method_call.object, &method_call.method_name, method_call.args)?;
+                    let result = self.call_method(method_call.object, &method_call.method_name, method_call.args, inst.lineno)?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
                     }
@@ -608,20 +611,20 @@ impl ZendVM {
         Ok(())
     }
 
-    fn get_var(&self, name: &str) -> Result<Zval, RuntimeError> {
+    fn get_var(&self, name: &str, lineno: u32) -> Result<Zval, RuntimeError> {
         self.current_frame
             .symbol_table
             .get(name)
             .or_else(|| self.global_symbol_table.get(name))
             .cloned()
-            .ok_or_else(|| RuntimeError::UndefinedVariable(name.to_string()))
+            .ok_or_else(|| RuntimeError::new(format!("Undefined variable: ${}", name), lineno))
     }
 
     fn set_var(&mut self, name: String, value: Zval) {
         self.current_frame.symbol_table.insert(name, value);
     }
 
-    fn get_temp(&self, idx: u32) -> Result<Zval, RuntimeError> {
+    fn get_temp(&self, idx: u32, lineno: u32) -> Result<Zval, RuntimeError> {
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] get_temp({}), temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
         }
@@ -629,7 +632,7 @@ impl ZendVM {
             .temp_vars
             .get(idx as usize)
             .cloned()
-            .ok_or(RuntimeError::InvalidTempVar(idx))
+            .ok_or_else(|| RuntimeError::new(format!("Invalid temporary variable: T{}", idx), lineno))
     }
 
     fn set_temp(&mut self, idx: u32, value: Zval) {
@@ -693,16 +696,16 @@ impl ZendVM {
         }
     }
 
-    fn div_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
+    fn div_values(&self, left: &Zval, right: &Zval, lineno: u32) -> Result<Zval, RuntimeError> {
         let r = right.to_double();
         if r == 0.0 {
-            return Err(RuntimeError::DivisionByZero);
+            return Err(RuntimeError::new("Division by zero".to_string(), lineno));
         }
         let l = left.to_double();
         Ok(Zval::new_double(l / r))
     }
 
-    fn compare_values(&self, left: &Zval, right: &Zval, opcode: Opcode) -> Result<Zval, RuntimeError> {
+    fn compare_values(&self, left: &Zval, right: &Zval, opcode: Opcode, lineno: u32) -> Result<Zval, RuntimeError> {
         let result = match opcode {
             Opcode::IsEqual => left.to_long() == right.to_long(),
             Opcode::IsNotEqual => left.to_long() != right.to_long(),
@@ -719,18 +722,18 @@ impl ZendVM {
             Opcode::IsGreater => left.to_long() > right.to_long(),
             Opcode::IsLessOrEqual => left.to_long() <= right.to_long(),
             Opcode::IsGreaterOrEqual => left.to_long() >= right.to_long(),
-            _ => return Err(RuntimeError::UnimplementedOpcode(format!("{:?}", opcode))),
+            _ => return Err(RuntimeError::new(format!("Unimplemented opcode: {:?}", opcode), lineno)),
         };
         Ok(Zval::new_bool(result))
     }
 
-    fn call_function(&mut self, name: &str, args: Vec<Zval>) -> Result<Zval, RuntimeError> {
+    fn call_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] call_function({}) START", name);
         }
 
         // Check for built-in functions first
-        if let Some(result) = self.call_builtin_function(name, args.clone())? {
+        if let Some(result) = self.call_builtin_function(name, args.clone(), lineno)? {
             return Ok(result);
         }
 
@@ -738,7 +741,7 @@ impl ZendVM {
         let func = self
             .functions
             .get(name)
-            .ok_or_else(|| RuntimeError::UndefinedFunction(name.to_string()))?
+            .ok_or_else(|| RuntimeError::new(format!("Call to undefined function {}()", name), lineno))?
             .clone();
 
         // 创建新的执行帧
@@ -780,20 +783,20 @@ impl ZendVM {
         Ok(return_value)
     }
 
-    fn call_method(&mut self, object: Zval, method_name: &str, args: Vec<Zval>) -> Result<Zval, RuntimeError> {
+    fn call_method(&mut self, object: Zval, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
         // Get class name from object
         let class_name = if let ZvalValue::Object(obj_rc) = &object.value {
             obj_rc.borrow().class_name.clone()
         } else {
-            return Err(RuntimeError::TypeError {
-                expected: "object".to_string(),
-                found: format!("{:?}", object.type_info),
-            });
+            return Err(RuntimeError::new(
+                format!("Type error: expected object, found {:?}", object.type_info),
+                lineno
+            ));
         };
 
         // Find the class definition
         let class_entry = self.classes.get(&class_name)
-            .ok_or_else(|| RuntimeError::UndefinedClass(class_name.clone()))?
+            .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
         // Find the method in the current class or parent classes
@@ -825,7 +828,10 @@ impl ZendVM {
             if method_name == "__construct" {
                 return Ok(Zval::new_null());
             }
-            return Err(RuntimeError::UndefinedFunction(format!("{}::{}", class_name, method_name)));
+            return Err(RuntimeError::new(
+                format!("Call to undefined method {}::{}", class_name, method_name),
+                lineno
+            ));
         }
 
         let method = method_found.unwrap();
@@ -865,13 +871,14 @@ impl ZendVM {
         Ok(return_value)
     }
 
-    fn call_builtin_function(&mut self, name: &str, args: Vec<Zval>) -> Result<Option<Zval>, RuntimeError> {
+    fn call_builtin_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Option<Zval>, RuntimeError> {
         match name {
             // Array functions
             "count" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "count() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "count() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 match &args[0].value {
@@ -884,8 +891,9 @@ impl ZendVM {
 
             "array_push" => {
                 if args.len() < 2 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "array_push() expects at least 2 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "array_push() expects at least 2 arguments".to_string(),
+                        lineno
                     ));
                 }
                 // Note: array_push modifies the array in place
@@ -898,16 +906,18 @@ impl ZendVM {
                         }
                         Ok(Some(Zval::new_long(arr_ref.len() as i64)))
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "array_push() expects parameter 1 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "array_push() expects parameter 1 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
 
             "array_pop" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "array_pop() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "array_pop() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 match &args[0].value {
@@ -928,16 +938,18 @@ impl ZendVM {
                             Ok(Some(Zval::new_null()))
                         }
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "array_pop() expects parameter 1 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "array_pop() expects parameter 1 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
 
             "in_array" => {
                 if args.len() < 2 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "in_array() expects at least 2 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "in_array() expects at least 2 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let needle = &args[0];
@@ -955,8 +967,9 @@ impl ZendVM {
                         }
                         Ok(Some(Zval::new_bool(false)))
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "in_array() expects parameter 2 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "in_array() expects parameter 2 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
@@ -964,8 +977,9 @@ impl ZendVM {
             // String functions
             "strlen" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "strlen() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "strlen() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let s = args[0].to_string();
@@ -974,8 +988,9 @@ impl ZendVM {
 
             "substr" => {
                 if args.len() < 2 || args.len() > 3 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "substr() expects 2 or 3 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "substr() expects 2 or 3 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let s = args[0].to_string();
@@ -996,8 +1011,9 @@ impl ZendVM {
 
             "str_replace" => {
                 if args.len() != 3 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "str_replace() expects exactly 3 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "str_replace() expects exactly 3 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let search = args[0].to_string();
@@ -1009,8 +1025,9 @@ impl ZendVM {
 
             "strtoupper" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "strtoupper() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "strtoupper() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let s = args[0].to_string();
@@ -1019,8 +1036,9 @@ impl ZendVM {
 
             "strtolower" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "strtolower() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "strtolower() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let s = args[0].to_string();
@@ -1029,8 +1047,9 @@ impl ZendVM {
 
             "array_merge" => {
                 if args.len() < 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "array_merge() expects at least 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "array_merge() expects at least 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 // Create new array and merge all arrays into it
@@ -1065,8 +1084,9 @@ impl ZendVM {
 
             "array_keys" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "array_keys() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "array_keys() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 match &args[0].value {
@@ -1092,16 +1112,18 @@ impl ZendVM {
                             is_ref: false,
                         }))
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "array_keys() expects parameter 1 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "array_keys() expects parameter 1 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
 
             "array_values" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "array_values() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "array_values() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 match &args[0].value {
@@ -1127,16 +1149,18 @@ impl ZendVM {
                             is_ref: false,
                         }))
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "array_values() expects parameter 1 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "array_values() expects parameter 1 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
 
             "trim" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "trim() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "trim() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let s = args[0].to_string();
@@ -1145,8 +1169,9 @@ impl ZendVM {
 
             "explode" => {
                 if args.len() != 2 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "explode() expects exactly 2 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "explode() expects exactly 2 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let delimiter = args[0].to_string();
@@ -1171,8 +1196,9 @@ impl ZendVM {
 
             "implode" => {
                 if args.len() != 2 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "implode() expects exactly 2 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "implode() expects exactly 2 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let glue = args[0].to_string();
@@ -1190,16 +1216,18 @@ impl ZendVM {
                         }
                         Ok(Some(Zval::new_string(parts.join(&glue))))
                     }
-                    _ => Err(RuntimeError::InvalidArgument(
-                        "implode() expects parameter 2 to be array".to_string()
+                    _ => Err(RuntimeError::new(
+                        "implode() expects parameter 2 to be array".to_string(),
+                        lineno
                     ))
                 }
             }
 
             "abs" => {
                 if args.len() != 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "abs() expects exactly 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "abs() expects exactly 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let n = args[0].to_long();
@@ -1208,8 +1236,9 @@ impl ZendVM {
 
             "max" => {
                 if args.len() < 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "max() expects at least 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "max() expects at least 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let mut max_val = args[0].to_long();
@@ -1224,8 +1253,9 @@ impl ZendVM {
 
             "min" => {
                 if args.len() < 1 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "min() expects at least 1 argument".to_string()
+                    return Err(RuntimeError::new(
+                        "min() expects at least 1 argument".to_string(),
+                        lineno
                     ));
                 }
                 let mut min_val = args[0].to_long();
@@ -1240,8 +1270,9 @@ impl ZendVM {
 
             "pow" => {
                 if args.len() != 2 {
-                    return Err(RuntimeError::InvalidArgument(
-                        "pow() expects exactly 2 arguments".to_string()
+                    return Err(RuntimeError::new(
+                        "pow() expects exactly 2 arguments".to_string(),
+                        lineno
                     ));
                 }
                 let base = args[0].to_long();

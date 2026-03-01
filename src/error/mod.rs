@@ -86,38 +86,33 @@ impl std::error::Error for CompileError {}
 
 /// 运行时错误
 #[derive(Debug, Clone)]
-pub enum RuntimeError {
-    UndefinedVariable(String),
-    UndefinedFunction(String),
-    UndefinedClass(String),
-    TypeError { expected: String, found: String },
-    ArgumentError(String),
-    InvalidArgument(String),
-    DivisionByZero,
-    InvalidArrayKey,
-    InvalidTempVar(u32),
-    UnimplementedOpcode(String),
-    StackOverflow,
+pub struct RuntimeError {
+    pub message: String,
+    pub line: u32,
+    pub file: Option<String>,
+}
+
+impl RuntimeError {
+    pub fn new(message: String, line: u32) -> Self {
+        Self {
+            message,
+            line,
+            file: None,
+        }
+    }
+
+    pub fn with_file(mut self, file: String) -> Self {
+        self.file = Some(file);
+        self
+    }
 }
 
 impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            RuntimeError::UndefinedVariable(name) => write!(f, "Undefined variable: ${}", name),
-            RuntimeError::UndefinedFunction(name) => {
-                write!(f, "Call to undefined function {}()", name)
-            }
-            RuntimeError::UndefinedClass(name) => write!(f, "Class '{}' not found", name),
-            RuntimeError::TypeError { expected, found } => {
-                write!(f, "Type error: expected {}, found {}", expected, found)
-            }
-            RuntimeError::ArgumentError(msg) => write!(f, "Argument error: {}", msg),
-            RuntimeError::InvalidArgument(msg) => write!(f, "Invalid argument: {}", msg),
-            RuntimeError::DivisionByZero => write!(f, "Division by zero"),
-            RuntimeError::InvalidArrayKey => write!(f, "Invalid array key"),
-            RuntimeError::InvalidTempVar(idx) => write!(f, "Invalid temporary variable: T{}", idx),
-            RuntimeError::UnimplementedOpcode(op) => write!(f, "Unimplemented opcode: {}", op),
-            RuntimeError::StackOverflow => write!(f, "Stack overflow"),
+        if let Some(file) = &self.file {
+            write!(f, "Runtime error in {} at line {}: {}", file, self.line, self.message)
+        } else {
+            write!(f, "Runtime error at line {}: {}", self.line, self.message)
         }
     }
 }
