@@ -12,6 +12,7 @@ pub struct Compiler {
     functions: Vec<FunctionEntry>,
     classes: Vec<ClassEntry>,
     temp_counter: u32,
+    current_line: u32,
 }
 
 impl Compiler {
@@ -22,6 +23,7 @@ impl Compiler {
             functions: Vec::new(),
             classes: Vec::new(),
             temp_counter: 0,
+            current_line: 1,
         }
     }
 
@@ -39,6 +41,8 @@ impl Compiler {
     }
 
     fn compile_statement(&mut self, stmt: &Statement) -> Result<(), CompileError> {
+        self.current_line = stmt.line;
+
         match &stmt.kind {
             StatementKind::Expression(expr) => {
                 self.compile_expr(expr)?;
@@ -464,6 +468,8 @@ impl Compiler {
     }
 
     fn compile_expr(&mut self, expr: &Expr) -> Result<u32, CompileError> {
+        self.current_line = expr.line;
+
         match &expr.kind {
             ExprKind::Literal(lit) => {
                 let const_idx = self.add_constant(self.literal_to_zval(lit));
@@ -813,7 +819,10 @@ impl Compiler {
         }
     }
 
-    fn emit(&mut self, instruction: Instruction) {
+    fn emit(&mut self, mut instruction: Instruction) {
+        if instruction.lineno == 0 {
+            instruction.lineno = self.current_line;
+        }
         self.instructions.push(instruction);
     }
 
