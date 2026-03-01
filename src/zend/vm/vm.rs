@@ -1346,6 +1346,50 @@ impl ZendVM {
                 }
             }
 
+            "array_reverse" => {
+                if args.len() != 1 {
+                    return Err(RuntimeError::new(
+                        "array_reverse() expects exactly 1 parameter".to_string(),
+                        lineno
+                    ));
+                }
+
+                match &args[0].value {
+                    ZvalValue::Array(arr) => {
+                        let arr_ref = arr.borrow();
+                        let mut reversed = crate::zend::types::ZendArray::new();
+
+                        // Collect elements in reverse order
+                        let mut elements = Vec::new();
+                        for i in 0..arr_ref.len() {
+                            let key = crate::zend::types::ArrayKey::Long(i as i64);
+                            if let Some(val) = arr_ref.get(&key) {
+                                elements.push(val.clone());
+                            }
+                        }
+
+                        // Insert in reverse order with new indices
+                        for (i, val) in elements.iter().rev().enumerate() {
+                            reversed.insert(
+                                crate::zend::types::ArrayKey::Long(i as i64),
+                                val.clone()
+                            );
+                        }
+
+                        Ok(Some(Zval {
+                            value: ZvalValue::Array(std::rc::Rc::new(std::cell::RefCell::new(reversed))),
+                            type_info: crate::zend::types::ZvalType::Array,
+                            refcount: 1,
+                            is_ref: false,
+                        }))
+                    }
+                    _ => Err(RuntimeError::new(
+                        "array_reverse() expects parameter 1 to be array".to_string(),
+                        lineno
+                    ))
+                }
+            }
+
             _ => Ok(None) // Not a built-in function
         }
     }

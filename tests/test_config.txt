@@ -30,3 +30,4 @@
 27_constructor.php:50
 28_inheritance.php:Buddy Woof
 29_array_sum.php:15 6.5
+30_array_reverse.php:5 1
