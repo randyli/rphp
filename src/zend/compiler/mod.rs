@@ -540,6 +540,7 @@ impl Compiler {
             compiled_properties.push(ClassProperty {
                 name: prop.name.clone(),
                 visibility: prop.visibility,
+                is_static: prop.is_static,
                 default_value,
             });
         }
@@ -558,6 +559,7 @@ impl Compiler {
             compiled_methods.push(ClassMethod {
                 name: method.name.clone(),
                 visibility: method.visibility,
+                is_static: method.is_static,
                 params: method.params.iter().map(|p| p.name.clone()).collect(),
                 instructions: method_compiler.instructions,
                 constants: method_compiler.constants,
@@ -908,6 +910,51 @@ impl Compiler {
                 let result_tmp = self.alloc_temp();
                 self.emit(
                     Instruction::new(Opcode::DoMethodCall)
+                        .with_operand1(Operand::Literal(args.len() as i64))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::StaticPropertyAccess { class_name, property } => {
+                // Static property access: ClassName::$property or self::$property
+                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let property_idx = self.add_constant(Zval::new_string(property.clone()));
+                let result_tmp = self.alloc_temp();
+
+                self.emit(
+                    Instruction::new(Opcode::FetchStaticProperty)
+                        .with_operand1(Operand::Const(class_idx))
+                        .with_operand2(Operand::Const(property_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::StaticMethodCall { class_name, method, args } => {
+                // Static method call: ClassName::method() or self::method()
+                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let method_idx = self.add_constant(Zval::new_string(method.clone()));
+
+                // Initialize static method call
+                self.emit(
+                    Instruction::new(Opcode::InitStaticMethod)
+                        .with_operand1(Operand::Const(class_idx))
+                        .with_operand2(Operand::Const(method_idx)),
+                );
+
+                // Send arguments
+                for arg in args {
+                    let arg_tmp = self.compile_expr(arg)?;
+                    self.emit(
+                        Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                    );
+                }
+
+                // Execute static method call
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::DoStaticMethodCall)
                         .with_operand1(Operand::Literal(args.len() as i64))
                         .with_result(result_tmp),
                 );

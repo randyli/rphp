@@ -14,8 +14,14 @@ pub struct ZendVM {
     functions: HashMap<String, FunctionEntry>,
     classes: HashMap<String, ClassEntry>,
 
+    // Static member storage: ClassName -> PropertyName -> Value
+    static_properties: HashMap<String, HashMap<String, Zval>>,
+
     // Constant pool
     constants: Vec<Zval>,
+
+    // Current class context (for resolving 'self')
+    current_class: Option<String>,
 }
 
 struct ExecutionFrame {
@@ -30,6 +36,8 @@ struct ExecutionFrame {
     pending_call: Option<PendingCall>,
     // Method call preparation
     pending_method_call: Option<PendingMethodCall>,
+    // Static method call preparation
+    pending_static_method_call: Option<PendingStaticMethodCall>,
 }
 
 struct PendingCall {
@@ -39,6 +47,12 @@ struct PendingCall {
 
 struct PendingMethodCall {
     object: Zval,
+    method_name: String,
+    args: Vec<Zval>,
+}
+
+struct PendingStaticMethodCall {
+    class_name: String,
     method_name: String,
     args: Vec<Zval>,
 }
@@ -54,6 +68,7 @@ impl ExecutionFrame {
             return_value: None,
             pending_call: None,
             pending_method_call: None,
+            pending_static_method_call: None,
         }
     }
 }
@@ -66,7 +81,9 @@ impl ZendVM {
             global_symbol_table: HashMap::new(),
             functions: HashMap::new(),
             classes: HashMap::new(),
+            static_properties: HashMap::new(),
             constants: Vec::new(),
+            current_class: None,
         }
     }
 
@@ -462,8 +479,10 @@ impl ZendVM {
             Opcode::SendVal => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
                     let value = self.get_temp(tmp_idx, inst.lineno)?;
-                    // Try to add to method call first, then function call
-                    if let Some(ref mut method_call) = self.current_frame.pending_method_call {
+                    // Try to add to static method call first, then method call, then function call
+                    if let Some(ref mut static_call) = self.current_frame.pending_static_method_call {
+                        static_call.args.push(value);
+                    } else if let Some(ref mut method_call) = self.current_frame.pending_method_call {
                         method_call.args.push(value);
                     } else if let Some(ref mut call) = self.current_frame.pending_call {
                         call.args.push(value);
@@ -615,6 +634,100 @@ impl ZendVM {
                 // Execute method call
                 if let Some(method_call) = self.current_frame.pending_method_call.take() {
                     let result = self.call_method(method_call.object, &method_call.method_name, method_call.args, inst.lineno)?;
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, result);
+                    }
+                }
+            }
+
+            Opcode::FetchStaticProperty => {
+                // Read static property: ClassName::$property or self::$property
+                if let (Some(Operand::Const(class_idx)), Some(Operand::Const(prop_idx))) =
+                    (&inst.operand1, &inst.operand2) {
+
+                    let class_name_val = &self.current_frame.constants[*class_idx];
+                    let class_name = match &class_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                    };
+
+                    // Resolve 'self' to current class
+                    let resolved_class = if class_name == "self" {
+                        self.current_class.as_ref()
+                            .ok_or_else(|| RuntimeError::new("'self' used outside class context".to_string(), inst.lineno))?
+                            .clone()
+                    } else {
+                        class_name
+                    };
+
+                    let prop_name_val = &self.current_frame.constants[*prop_idx];
+                    let prop_name = match &prop_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for property name".to_string(), inst.lineno)),
+                    };
+
+                    // Initialize static properties for class if not exists
+                    if !self.static_properties.contains_key(&resolved_class) {
+                        self.initialize_static_properties(&resolved_class)?;
+                    }
+
+                    // Get static property value
+                    let value = self.static_properties
+                        .get(&resolved_class)
+                        .and_then(|props| props.get(&prop_name))
+                        .cloned()
+                        .unwrap_or_else(|| Zval::new_null());
+
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, value);
+                    }
+                }
+            }
+
+            Opcode::StoreStaticProperty => {
+                // Write static property: ClassName::$property = value
+                // TODO: Implement static property assignment
+                // For now, this opcode is not used
+            }
+
+            Opcode::InitStaticMethod => {
+                // Initialize static method call: ClassName::method() or self::method()
+                if let (Some(Operand::Const(class_idx)), Some(Operand::Const(method_idx))) =
+                    (&inst.operand1, &inst.operand2) {
+
+                    let class_name_val = &self.current_frame.constants[*class_idx];
+                    let class_name = match &class_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                    };
+
+                    let method_name_val = &self.current_frame.constants[*method_idx];
+                    let method_name = match &method_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for method name".to_string(), inst.lineno)),
+                    };
+
+                    self.current_frame.pending_static_method_call = Some(PendingStaticMethodCall {
+                        class_name,
+                        method_name,
+                        args: Vec::new(),
+                    });
+                }
+            }
+
+            Opcode::DoStaticMethodCall => {
+                // Execute static method call
+                if let Some(static_call) = self.current_frame.pending_static_method_call.take() {
+                    // Resolve 'self' to current class
+                    let resolved_class = if static_call.class_name == "self" {
+                        self.current_class.as_ref()
+                            .ok_or_else(|| RuntimeError::new("'self' used outside class context".to_string(), inst.lineno))?
+                            .clone()
+                    } else {
+                        static_call.class_name.clone()
+                    };
+
+                    let result = self.call_static_method(&resolved_class, &static_call.method_name, static_call.args, inst.lineno)?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
                     }
@@ -885,6 +998,102 @@ impl ZendVM {
         }
 
         Ok(return_value)
+    }
+
+    fn call_static_method(&mut self, class_name: &str, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+        // Find the class definition
+        let class_entry = self.classes.get(class_name)
+            .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
+            .clone();
+
+        // Find the static method in the current class or parent classes
+        let mut method_found: Option<ClassMethod> = None;
+
+        // First check current class
+        if let Some(m) = class_entry.methods.iter().find(|m| m.name == method_name && m.is_static) {
+            method_found = Some(m.clone());
+        }
+
+        // If not found in current class, search in parent classes
+        let mut parent_class_name = class_entry.parent.clone();
+        while method_found.is_none() && parent_class_name.is_some() {
+            if let Some(parent_name) = &parent_class_name {
+                if let Some(parent_entry) = self.classes.get(parent_name).cloned() {
+                    if let Some(m) = parent_entry.methods.iter().find(|m| m.name == method_name && m.is_static) {
+                        method_found = Some(m.clone());
+                        break;
+                    }
+                    parent_class_name = parent_entry.parent.clone();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        // If method doesn't exist, return error
+        if method_found.is_none() {
+            return Err(RuntimeError::new(
+                format!("Call to undefined static method {}::{}", class_name, method_name),
+                lineno
+            ));
+        }
+
+        let method = method_found.unwrap();
+
+        // Create new execution frame
+        let mut new_frame = ExecutionFrame::new();
+        new_frame.instructions = method.instructions;
+        new_frame.constants = method.constants;  // Set method's constants
+
+        // Bind parameters (no $this for static methods)
+        for (i, param_name) in method.params.iter().enumerate() {
+            if let Some(arg) = args.get(i) {
+                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+            }
+        }
+
+        // Save current frame and class context, switch to new frame
+        let old_frame = std::mem::replace(&mut self.current_frame, new_frame);
+        let old_class = self.current_class.clone();
+        self.call_stack.push(old_frame);
+        self.current_class = Some(class_name.to_string());
+
+        // Execute method
+        self.run()?;
+
+        // Get return value (before restoring frame)
+        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+
+        // Restore caller frame and class context
+        if let Some(caller_frame) = self.call_stack.pop() {
+            self.current_frame = caller_frame;
+        }
+        self.current_class = old_class;
+
+        Ok(return_value)
+    }
+
+    fn initialize_static_properties(&mut self, class_name: &str) -> Result<(), RuntimeError> {
+        // Find the class definition
+        let class_entry = self.classes.get(class_name)
+            .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), 0))?
+            .clone();
+
+        // Create static properties map for this class
+        let mut static_props = HashMap::new();
+
+        // Initialize static properties with their default values
+        for prop in &class_entry.properties {
+            if prop.is_static {
+                let default_value = prop.default_value.clone().unwrap_or_else(|| Zval::new_null());
+                static_props.insert(prop.name.clone(), default_value);
+            }
+        }
+
+        // Store in VM
+        self.static_properties.insert(class_name.to_string(), static_props);
+
+        Ok(())
     }
 
     fn call_user_function(

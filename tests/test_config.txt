@@ -91,3 +91,7 @@
 # 1. Create PHP file in tests/fixtures/
 # 2. Add entry here: filename.php:expected_output
 # 3. Run: ./run_tests.sh
+40_static_method.php:Hello
+41_static_property.php:10
+42_static_self.php:5
+43_static_math.php:14

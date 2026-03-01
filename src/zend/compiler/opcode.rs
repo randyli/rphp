@@ -68,6 +68,12 @@ pub enum Opcode {
     StoreProperty,  // Write object property: $obj->property = value
     InitMethod,     // Initialize method call
     DoMethodCall,   // Execute method call
+
+    // Static member operations
+    FetchStaticProperty,  // Read static property: ClassName::$property
+    StoreStaticProperty,  // Write static property: ClassName::$property = value
+    InitStaticMethod,     // Initialize static method call
+    DoStaticMethodCall,   // Execute static method call
 }
 
 /// Instruction operand
@@ -148,6 +154,7 @@ pub struct FunctionEntry {
 pub struct ClassProperty {
     pub name: String,
     pub visibility: crate::zend::ast::Visibility,
+    pub is_static: bool,
     pub default_value: Option<Zval>,
 }
 
@@ -156,6 +163,7 @@ pub struct ClassProperty {
 pub struct ClassMethod {
     pub name: String,
     pub visibility: crate::zend::ast::Visibility,
+    pub is_static: bool,
     pub params: Vec<String>,
     pub instructions: Vec<Instruction>,
     pub constants: Vec<Zval>,

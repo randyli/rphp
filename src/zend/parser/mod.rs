@@ -334,6 +334,14 @@ impl Parser {
                 _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
             };
 
+            // Check for 'static' modifier
+            let is_static = if self.match_token(&TokenType::Static) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+
             // Check if it's a method (function keyword) or property ($variable)
             if self.match_token(&TokenType::Function) {
                 // Parse method
@@ -378,6 +386,7 @@ impl Parser {
 
                 methods.push(Method {
                     visibility,
+                    is_static,
                     name: method_name,
                     params,
                     body,
@@ -398,6 +407,7 @@ impl Parser {
 
                 properties.push(Property {
                     visibility,
+                    is_static,
                     name: prop_name,
                     default_value,
                 });
@@ -819,6 +829,94 @@ impl Parser {
                         };
                     }
                 }
+                TokenType::DoubleColon => {
+                    // Static member access: ClassName::$property or ClassName::method()
+                    let line = expr.line;
+                    let column = expr.column;
+
+                    // Extract class name from expr
+                    let class_name = match &expr.kind {
+                        ExprKind::Variable(name) => {
+                            // Can be: ClassName::method() or self::method()
+                            name.clone()
+                        }
+                        _ => return Err(self.error("Expected class name before '::'")),
+                    };
+
+                    self.advance(); // consume '::'
+
+                    // Check if it's a static property ($) or static method (identifier)
+                    if self.match_token(&TokenType::Dollar) {
+                        // Static property with explicit $: ClassName::$property
+                        self.advance(); // consume '$'
+                        let property_name = match &self.current_token().token_type {
+                            TokenType::Identifier(name) => {
+                                let name = name.clone();
+                                self.advance();
+                                name
+                            }
+                            _ => return Err(self.error("Expected property name after '::$'")),
+                        };
+
+                        expr = Expr {
+                            kind: ExprKind::StaticPropertyAccess {
+                                class_name,
+                                property: property_name,
+                            },
+                            line,
+                            column,
+                        };
+                    } else if let TokenType::Variable(prop_name) = &self.current_token().token_type.clone() {
+                        // Static property as Variable token: ClassName::$property
+                        let property_name = prop_name.clone();
+                        self.advance();
+
+                        expr = Expr {
+                            kind: ExprKind::StaticPropertyAccess {
+                                class_name,
+                                property: property_name,
+                            },
+                            line,
+                            column,
+                        };
+                    } else {
+                        // Static method: ClassName::method()
+                        let method_name = match &self.current_token().token_type {
+                            TokenType::Identifier(name) => {
+                                let name = name.clone();
+                                self.advance();
+                                name
+                            }
+                            _ => return Err(self.error("Expected method name after '::'")),
+                        };
+
+                        // Must be followed by parentheses
+                        self.consume(&TokenType::OpenParen, "Expected '(' after static method name")?;
+                        let mut args = Vec::new();
+
+                        if !self.match_token(&TokenType::CloseParen) {
+                            loop {
+                                args.push(self.parse_expression()?);
+                                if !self.match_token(&TokenType::Comma) {
+                                    break;
+                                }
+                                self.advance();
+                            }
+                        }
+
+                        self.consume(&TokenType::CloseParen, "Expected ')' after static method arguments")?;
+
+                        expr = Expr {
+                            kind: ExprKind::StaticMethodCall {
+                                class_name,
+                                method: method_name,
+                                args,
+                            },
+                            line,
+                            column,
+                        };
+                    }
+                }
                 _ => break,
             }
         }
@@ -887,6 +985,15 @@ impl Parser {
                 self.advance();
                 Ok(Expr {
                     kind: ExprKind::Variable(var_name),
+                    line,
+                    column,
+                })
+            }
+            TokenType::Self_ => {
+                // Handle 'self' keyword as a special variable for static member access
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Variable("self".to_string()),
                     line,
                     column,
                 })

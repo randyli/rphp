@@ -59,6 +59,7 @@ pub struct Statement {
 #[derive(Debug, Clone)]
 pub struct Property {
     pub visibility: Visibility,
+    pub is_static: bool,
     pub name: String,
     pub default_value: Option<Expr>,
 }
@@ -67,6 +68,7 @@ pub struct Property {
 #[derive(Debug, Clone)]
 pub struct Method {
     pub visibility: Visibility,
+    pub is_static: bool,
     pub name: String,
     pub params: Vec<Parameter>,
     pub body: Vec<Statement>,
@@ -136,6 +138,17 @@ pub enum ExprKind {
     // Method call: $obj->method()
     MethodCall {
         object: Box<Expr>,
+        method: String,
+        args: Vec<Expr>,
+    },
+    // Static property access: ClassName::$property or self::$property
+    StaticPropertyAccess {
+        class_name: String,
+        property: String,
+    },
+    // Static method call: ClassName::method() or self::method()
+    StaticMethodCall {
+        class_name: String,
         method: String,
         args: Vec<Expr>,
     },

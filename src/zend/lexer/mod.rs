@@ -213,7 +213,12 @@ impl Lexer {
             }
             ':' => {
                 self.advance();
-                TokenType::Colon
+                if self.current_char() == ':' {
+                    self.advance();
+                    TokenType::DoubleColon
+                } else {
+                    TokenType::Colon
+                }
             }
             '$' => {
                 self.advance();
@@ -382,6 +387,8 @@ impl Lexer {
             "public" => TokenType::Public,
             "private" => TokenType::Private,
             "protected" => TokenType::Protected,
+            "static" => TokenType::Static,
+            "self" => TokenType::Self_,
             _ => TokenType::Identifier(ident),
         };
 

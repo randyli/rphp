@@ -29,6 +29,8 @@ pub enum TokenType {
     Public,
     Private,
     Protected,
+    Static,
+    Self_,
 
     // Operators
     Plus,            // +
@@ -51,6 +53,7 @@ pub enum TokenType {
     Concat,          // .
     DoubleArrow,     // =>
     ObjectOperator,  // ->
+    DoubleColon,     // ::
     Inc,             // ++
     Dec,             // --
 
