@@ -4,7 +4,7 @@ pub use zval::{Zval, ZvalType, ZvalValue};
 
 use std::collections::HashMap;
 
-/// PHP 字符串（带长度和哈希缓存）
+/// PHP string (with length and hash cache)
 #[derive(Debug, Clone)]
 pub struct ZendString {
     pub val: String,
@@ -33,7 +33,7 @@ impl ZendString {
     }
 }
 
-/// PHP 数组键
+/// PHP array key
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ArrayKey {
     Long(i64),
@@ -49,7 +49,7 @@ impl ArrayKey {
     }
 }
 
-/// PHP 数组（有序哈希表）
+/// PHP array (ordered hash table)
 #[derive(Debug, Clone)]
 pub struct ZendArray {
     pub elements: Vec<(ArrayKey, Zval)>,
@@ -65,14 +65,14 @@ impl ZendArray {
     }
 
     pub fn insert(&mut self, key: ArrayKey, value: Zval) {
-        // 如果键已存在，更新值
+        // If key exists, update value
         for (k, v) in &mut self.elements {
             if k == &key {
                 *v = value;
                 return;
             }
         }
-        // 否则插入新元素
+        // Otherwise insert new element
         self.elements.push((key, value));
     }
 
@@ -109,7 +109,7 @@ impl ZendArray {
     }
 }
 
-/// PHP 对象
+/// PHP object
 #[derive(Debug, Clone)]
 pub struct ZendObject {
     pub class_name: String,

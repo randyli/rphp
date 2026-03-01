@@ -5,16 +5,16 @@ use super::builtins;
 use std::collections::HashMap;
 
 pub struct ZendVM {
-    // 执行上下文
+    // Execution context
     call_stack: Vec<ExecutionFrame>,
     current_frame: ExecutionFrame,
 
-    // 全局状态
+    // Global state
     global_symbol_table: HashMap<String, Zval>,
     functions: HashMap<String, FunctionEntry>,
     classes: HashMap<String, ClassEntry>,
 
-    // 常量池
+    // Constant pool
     constants: Vec<Zval>,
 }
 
@@ -26,9 +26,9 @@ struct ExecutionFrame {
     temp_vars: Vec<Zval>,
     return_value: Option<Zval>,
 
-    // 函数调用准备
+    // Function call preparation
     pending_call: Option<PendingCall>,
-    // 方法调用准备
+    // Method call preparation
     pending_method_call: Option<PendingMethodCall>,
 }
 
@@ -71,15 +71,15 @@ impl ZendVM {
     }
 
     pub fn execute(&mut self, script: CompiledScript) -> Result<(), RuntimeError> {
-        // 初始化
+        // Initialization
         self.constants = script.constants.clone();
 
-        // 注册函数
+        // Register functions
         for func in script.functions {
             self.functions.insert(func.name.clone(), func);
         }
 
-        // 注册类
+        // Register classes
         for class in script.classes {
             self.classes.insert(class.name.clone(), class);
         }
@@ -87,7 +87,7 @@ impl ZendVM {
         self.current_frame.instructions = script.instructions;
         self.current_frame.constants = script.constants;  // Set frame constants
 
-        // 执行主循环
+        // Execute main loop
         self.run()
     }
 
@@ -297,7 +297,7 @@ impl ZendVM {
             }
 
             Opcode::InitArray => {
-                // 创建空数组
+                // Create empty array
                 if let Some(result_idx) = inst.result {
                     let array = Zval::new_array();
                     self.set_temp(result_idx, array);
@@ -305,7 +305,7 @@ impl ZendVM {
             }
 
             Opcode::AddArrayElement => {
-                // 向数组添加值元素 arr[] = value
+                // Add value element to array: arr[] = value
                 if let (Some(Operand::Tmp(array_idx)), Some(Operand::Tmp(value_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
@@ -324,8 +324,8 @@ impl ZendVM {
             }
 
             Opcode::AddArrayKeyValue => {
-                // 向数组添加键值对 arr[key] = value
-                // result存储array_tmp, operand1是key, operand2是value
+                // Add key-value pair to array: arr[key] = value
+                // result stores array_tmp, operand1 is key, operand2 is value
                 if let (Some(result_idx), Some(Operand::Tmp(key_idx)), Some(Operand::Tmp(value_idx))) =
                     (inst.result, &inst.operand1, &inst.operand2)
                 {
@@ -333,7 +333,7 @@ impl ZendVM {
                     let value = self.get_temp(*value_idx, inst.lineno)?;
                     let array = self.get_temp(result_idx, inst.lineno)?;
 
-                    // 将key转换为ArrayKey
+                    // Convert key to ArrayKey
                     let key = match &key_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
                         ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
@@ -352,14 +352,14 @@ impl ZendVM {
             }
 
             Opcode::ArrayFetch => {
-                // 读取数组元素 $arr[index]
+                // Read array element: $arr[index]
                 if let (Some(Operand::Tmp(array_idx)), Some(Operand::Tmp(index_idx)), Some(result_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let index_zval = self.get_temp(*index_idx, inst.lineno)?;
                     let array = self.get_temp(*array_idx, inst.lineno)?;
 
-                    // 将index转换为ArrayKey
+                    // Convert index to ArrayKey
                     let key = match &index_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
                         ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
@@ -381,8 +381,8 @@ impl ZendVM {
             }
 
             Opcode::ArrayStore => {
-                // 写入数组元素 $arr[index] = value
-                // result存储array_tmp, operand1是index, operand2是value
+                // Write array element: $arr[index] = value
+                // result stores array_tmp, operand1 is index, operand2 is value
                 if let (Some(result_idx), Some(Operand::Tmp(index_idx)), Some(Operand::Tmp(value_idx))) =
                     (inst.result, &inst.operand1, &inst.operand2)
                 {
@@ -390,7 +390,7 @@ impl ZendVM {
                     let value = self.get_temp(*value_idx, inst.lineno)?;
                     let array = self.get_temp(result_idx, inst.lineno)?;
 
-                    // 将index转换为ArrayKey
+                    // Convert index to ArrayKey
                     let key = match &index_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
                         ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
@@ -415,14 +415,14 @@ impl ZendVM {
             }
 
             Opcode::Break => {
-                // Break 跳转到循环结束位置
+                // Break jumps to loop end position
                 if let Some(Operand::JumpTarget(target)) = inst.operand1 {
                     self.current_frame.pc = target;
                 }
             }
 
             Opcode::Continue => {
-                // Continue 跳转到循环继续位置（循环开始或increment）
+                // Continue jumps to loop continue position (loop start or increment)
                 if let Some(Operand::JumpTarget(target)) = inst.operand1 {
                     self.current_frame.pc = target;
                 }
@@ -497,28 +497,28 @@ impl ZendVM {
                     self.current_frame.return_value = Some(Zval::new_null());
                 }
 
-                // 设置 PC 超出范围，立即退出 run() 循环
+                // Set PC out of range to immediately exit run() loop
                 self.current_frame.pc = self.current_frame.instructions.len();
             }
 
             Opcode::NewObject => {
-                // 创建新对象 new ClassName()
+                // Create new object: new ClassName()
                 if let (Some(Operand::Const(class_name_idx)), Some(result_idx)) =
                     (&inst.operand1, inst.result)
                 {
                     let class_name_zval = self.current_frame.constants[*class_name_idx].clone();
                     let class_name = class_name_zval.to_string();
 
-                    // 查找类定义
+                    // Find class definition
                     if let Some(class_entry) = self.classes.get(&class_name).cloned() {
-                        // 创建新对象
+                        // Create new object
                         let obj = Zval::new_object(class_name.clone());
 
-                        // 初始化属性的默认值（包括从父类继承的）
+                        // Initialize default property values (including inherited from parent class)
                         if let ZvalValue::Object(obj_rc) = &obj.value {
                             let mut obj_ref = obj_rc.borrow_mut();
 
-                            // 首先初始化父类的属性
+                            // First initialize parent class properties
                             if let Some(parent_name) = &class_entry.parent {
                                 if let Some(parent_entry) = self.classes.get(parent_name).cloned() {
                                     for prop in &parent_entry.properties {
@@ -529,7 +529,7 @@ impl ZendVM {
                                 }
                             }
 
-                            // 然后初始化自己的属性（可以覆盖父类属性）
+                            // Then initialize own properties (can override parent class properties)
                             for prop in &class_entry.properties {
                                 let default_value = prop.default_value.clone()
                                     .unwrap_or_else(|| Zval::new_null());
@@ -548,7 +548,7 @@ impl ZendVM {
             }
 
             Opcode::FetchProperty => {
-                // 读取对象属性 $obj->property
+                // Read object property: $obj->property
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(result_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
                 {
@@ -572,7 +572,7 @@ impl ZendVM {
             }
 
             Opcode::StoreProperty => {
-                // 写入对象属性 $obj->property = value
+                // Write object property: $obj->property = value
                 // operand1: object tmp, operand2: property name const, result: value tmp
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(value_idx)) =
                     (&inst.operand1, &inst.operand2, inst.result)
@@ -595,7 +595,7 @@ impl ZendVM {
             }
 
             Opcode::InitMethod => {
-                // 初始化方法调用 $obj->method
+                // Initialize method call: $obj->method
                 if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(method_name_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
@@ -612,7 +612,7 @@ impl ZendVM {
             }
 
             Opcode::DoMethodCall => {
-                // 执行方法调用
+                // Execute method call
                 if let Some(method_call) = self.current_frame.pending_method_call.take() {
                     let result = self.call_method(method_call.object, &method_call.method_name, method_call.args, inst.lineno)?;
                     if let Some(result_idx) = inst.result {
@@ -622,7 +622,7 @@ impl ZendVM {
             }
 
             Opcode::InitProperty => {
-                // 初始化对象属性（暂时不需要实现，在NewObject中已处理）
+                // Initialize object property (not needed for now, already handled in NewObject)
             }
         }
 
@@ -728,7 +728,7 @@ impl ZendVM {
             Opcode::IsEqual => left.to_long() == right.to_long(),
             Opcode::IsNotEqual => left.to_long() != right.to_long(),
             Opcode::IsIdentical => {
-                // 简化的 === 实现
+                // Simplified === implementation
                 std::mem::discriminant(&left.type_info) == std::mem::discriminant(&right.type_info)
                     && left.to_long() == right.to_long()
             }
@@ -762,35 +762,35 @@ impl ZendVM {
             .ok_or_else(|| RuntimeError::new(format!("Call to undefined function {}()", name), lineno))?
             .clone();
 
-        // 创建新的执行帧
+        // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func.instructions;
 
-        // 绑定参数
+        // Bind parameters
         for (i, param_name) in func.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
                 new_frame.symbol_table.insert(param_name.clone(), arg.clone());
             }
         }
 
-        // 保存当前帧，切换到新帧
+        // Save current frame, switch to new frame
         let old_frame = std::mem::replace(&mut self.current_frame, new_frame);
         self.call_stack.push(old_frame);
 
-        // 执行函数
+        // Execute function
         self.run()?;
 
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] call_function({}) after run(), restoring frame", name);
         }
 
-        // 获取返回值（在恢复帧之前）
+        // Get return value (before restoring frame)
         let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] call_function({}) return_value from function frame: {:?}", name, return_value);
         }
 
-        // 恢复调用者帧
+        // Restore caller frame
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
         }
@@ -854,32 +854,32 @@ impl ZendVM {
 
         let method = method_found.unwrap();
 
-        // 创建新的执行帧
+        // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
         new_frame.constants = method.constants;  // Set method's constants
 
-        // 绑定 $this 变量
+        // Bind $this variable
         new_frame.symbol_table.insert("this".to_string(), object);
 
-        // 绑定参数
+        // Bind parameters
         for (i, param_name) in method.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
                 new_frame.symbol_table.insert(param_name.clone(), arg.clone());
             }
         }
 
-        // 保存当前帧，切换到新帧
+        // Save current frame, switch to new frame
         let old_frame = std::mem::replace(&mut self.current_frame, new_frame);
         self.call_stack.push(old_frame);
 
-        // 执行方法
+        // Execute method
         self.run()?;
 
-        // 获取返回值（在恢复帧之前）
+        // Get return value (before restoring frame)
         let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
 
-        // 恢复调用者帧
+        // Restore caller frame
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
         }

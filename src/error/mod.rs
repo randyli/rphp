@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// 词法分析错误
+/// Lexical analysis error
 #[derive(Debug, Clone)]
 pub enum LexerError {
     UnexpectedChar(char),
@@ -22,7 +22,7 @@ impl fmt::Display for LexerError {
 
 impl std::error::Error for LexerError {}
 
-/// 语法分析错误
+/// Syntax analysis error
 #[derive(Debug, Clone)]
 pub enum ParseError {
     UnexpectedToken {
@@ -56,7 +56,7 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// 编译错误
+/// Compilation error
 #[derive(Debug, Clone)]
 pub enum CompileError {
     UndefinedVariable(String),
@@ -84,7 +84,7 @@ impl fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
-/// 运行时错误
+/// Runtime error
 #[derive(Debug, Clone)]
 pub struct RuntimeError {
     pub message: String,

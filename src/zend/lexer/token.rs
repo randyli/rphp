@@ -1,12 +1,12 @@
-/// Token 类型
+/// Token types
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenType {
-    // 字面量
+    // Literals
     LNumber(i64),
     DNumber(f64),
     String(String),
 
-    // 关键字
+    // Keywords
     If,
     Else,
     Elseif,
@@ -30,7 +30,7 @@ pub enum TokenType {
     Private,
     Protected,
 
-    // 操作符
+    // Operators
     Plus,            // +
     Minus,           // -
     Mul,             // *
@@ -54,7 +54,7 @@ pub enum TokenType {
     Inc,             // ++
     Dec,             // --
 
-    // 特殊符号
+    // Special symbols
     OpenParen,    // (
     CloseParen,   // )
     OpenBrace,    // {
@@ -67,17 +67,17 @@ pub enum TokenType {
     Colon,        // :
     Dollar,       // $
 
-    // 标识符和变量
+    // Identifiers and variables
     Identifier(String),
     Variable(String), // $varname
 
-    // 其他
+    // Other
     PhpOpen,  // <?php
     PhpClose, // ?>
     Eof,
 }
 
-/// Token 结构
+/// Token structure
 #[derive(Debug, Clone)]
 pub struct Token {
     pub token_type: TokenType,

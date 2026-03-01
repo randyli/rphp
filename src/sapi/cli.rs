@@ -1,1 +1,1 @@
-// CLI SAPI - 简化实现
+// CLI SAPI - simplified implementation

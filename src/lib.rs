@@ -9,15 +9,15 @@ use crate::zend::compiler::Compiler;
 use crate::zend::vm::ZendVM;
 
 pub fn execute_script(source: &str) -> Result<(), Box<dyn std::error::Error>> {
-    // 1. 词法分析
+    // 1. Lexical analysis
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize()?;
 
-    // 2. 语法分析
+    // 2. Syntax analysis
     let mut parser = Parser::new(tokens);
     let ast = parser.parse()?;
 
-    // 3. 编译
+    // 3. Compilation
     let mut compiler = Compiler::new();
     let compiled_script = compiler.compile(&ast)?;
 
@@ -36,7 +36,7 @@ pub fn execute_script(source: &str) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("======================\n");
     }
 
-    // 4. 执行
+    // 4. Execution
     let mut vm = ZendVM::new();
     vm.execute(compiled_script)?;
 

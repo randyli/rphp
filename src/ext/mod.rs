@@ -1,2 +1,2 @@
-// 扩展系统 - 暂时为空，后续扩展
+// Extension system - empty for now, to be extended later
 pub mod standard;

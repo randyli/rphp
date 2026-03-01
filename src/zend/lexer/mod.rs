@@ -111,11 +111,11 @@ impl Lexer {
             '/' => {
                 self.advance();
                 if self.current_char() == '/' {
-                    // 单行注释
+                    // Single-line comment
                     self.skip_line_comment();
                     return self.next_token();
                 } else if self.current_char() == '*' {
-                    // 多行注释
+                    // Multi-line comment
                     self.skip_block_comment();
                     return self.next_token();
                 } else {
@@ -291,18 +291,18 @@ impl Lexer {
             self.advance();
         }
         if !self.is_at_end() {
-            self.advance(); // 跳过 '\n'
+            self.advance(); // Skip '\n'
         }
     }
 
     fn skip_block_comment(&mut self) {
-        self.advance(); // 跳过 '/'
-        self.advance(); // 跳过 '*'
+        self.advance(); // Skip '/'
+        self.advance(); // Skip '*'
 
         while !self.is_at_end() {
             if self.current_char() == '*' && self.peek() == Some('/') {
-                self.advance(); // 跳过 '*'
-                self.advance(); // 跳过 '/'
+                self.advance(); // Skip '*'
+                self.advance(); // Skip '/'
                 break;
             }
             self.advance();
@@ -389,7 +389,7 @@ impl Lexer {
     }
 
     fn scan_string(&mut self) -> Result<TokenType, LexerError> {
-        self.advance(); // 跳过开始的 "
+        self.advance(); // Skip opening "
         let mut string = String::new();
 
         while !self.is_at_end() {
@@ -423,7 +423,7 @@ impl Lexer {
     }
 
     fn scan_single_quoted_string(&mut self) -> Result<TokenType, LexerError> {
-        self.advance(); // 跳过开始的 '
+        self.advance(); // Skip opening '
         let mut string = String::new();
 
         while !self.is_at_end() {

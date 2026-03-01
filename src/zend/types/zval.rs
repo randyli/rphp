@@ -1,10 +1,10 @@
 use std::rc::Rc;
 use std::cell::RefCell;
 
-/// PHP 值的类型标记
+/// PHP value type tag
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ZvalType {
-    Undef,      // 未定义
+    Undef,      // Undefined
     Null,       // null
     Bool,       // boolean
     Long,       // integer
@@ -16,7 +16,7 @@ pub enum ZvalType {
     Reference,  // reference
 }
 
-/// Zval 的值部分
+/// Zval value part
 #[derive(Debug, Clone)]
 pub enum ZvalValue {
     Undef,
@@ -31,7 +31,7 @@ pub enum ZvalValue {
     Reference(Rc<RefCell<Zval>>),
 }
 
-/// 主要的 Zval 结构
+/// Main Zval structure
 #[derive(Debug, Clone)]
 pub struct Zval {
     pub value: ZvalValue,
@@ -130,7 +130,7 @@ impl Zval {
         self.refcount
     }
 
-    /// 转换为 bool
+    /// Convert to bool
     pub fn to_bool(&self) -> bool {
         match &self.value {
             ZvalValue::Undef | ZvalValue::Null => false,
@@ -146,7 +146,7 @@ impl Zval {
         }
     }
 
-    /// 转换为 long
+    /// Convert to long
     pub fn to_long(&self) -> i64 {
         match &self.value {
             ZvalValue::Undef | ZvalValue::Null => 0,
@@ -160,7 +160,7 @@ impl Zval {
         }
     }
 
-    /// 转换为 double
+    /// Convert to double
     pub fn to_double(&self) -> f64 {
         match &self.value {
             ZvalValue::Undef | ZvalValue::Null => 0.0,
@@ -174,7 +174,7 @@ impl Zval {
         }
     }
 
-    /// 转换为 string
+    /// Convert to string
     pub fn to_string(&self) -> String {
         match &self.value {
             ZvalValue::Undef => String::new(),

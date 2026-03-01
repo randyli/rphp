@@ -1,1 +1,1 @@
-// 标准扩展 - 暂时为空
+// Standard extension - empty for now

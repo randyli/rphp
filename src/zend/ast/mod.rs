@@ -1,10 +1,10 @@
-/// 程序（顶层）
+/// Program (top-level)
 #[derive(Debug, Clone)]
 pub struct Program {
     pub statements: Vec<Statement>,
 }
 
-/// 语句类型
+/// Statement types
 #[derive(Debug, Clone)]
 pub enum StatementKind {
     Expression(Expr),
@@ -27,8 +27,8 @@ pub enum StatementKind {
     },
     Foreach {
         array: Expr,
-        key: Option<String>,   // 可选的键变量
-        value: String,          // 值变量
+        key: Option<String>,   // Optional key variable
+        value: String,          // Value variable
         body: Vec<Statement>,
     },
     Function {
@@ -41,13 +41,13 @@ pub enum StatementKind {
     Continue,
     Class {
         name: String,
-        parent: Option<String>,  // 父类名称
+        parent: Option<String>,  // Parent class name
         properties: Vec<Property>,
         methods: Vec<Method>,
     },
 }
 
-/// 语句
+/// Statement
 #[derive(Debug, Clone)]
 pub struct Statement {
     pub kind: StatementKind,
@@ -55,7 +55,7 @@ pub struct Statement {
     pub column: u32,
 }
 
-/// 类属性
+/// Class property
 #[derive(Debug, Clone)]
 pub struct Property {
     pub visibility: Visibility,
@@ -63,7 +63,7 @@ pub struct Property {
     pub default_value: Option<Expr>,
 }
 
-/// 类方法
+/// Class method
 #[derive(Debug, Clone)]
 pub struct Method {
     pub visibility: Visibility,
@@ -72,7 +72,7 @@ pub struct Method {
     pub body: Vec<Statement>,
 }
 
-/// 可见性修饰符
+/// Visibility modifier
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Visibility {
     Public,
@@ -80,14 +80,14 @@ pub enum Visibility {
     Protected,
 }
 
-/// 函数参数
+/// Function parameter
 #[derive(Debug, Clone)]
 pub struct Parameter {
     pub name: String,
     pub default_value: Option<Expr>,
 }
 
-/// 表达式类型
+/// Expression types
 #[derive(Debug, Clone)]
 pub enum ExprKind {
     Literal(Literal),
@@ -114,26 +114,26 @@ pub enum ExprKind {
         then_expr: Box<Expr>,
         else_expr: Box<Expr>,
     },
-    // 数组字面量 [1, 2, 3] 或 ['a' => 1, 'b' => 2]
+    // Array literal: [1, 2, 3] or ['a' => 1, 'b' => 2]
     ArrayLiteral {
         elements: Vec<ArrayElement>,
     },
-    // 数组访问 $arr[0] 或 $arr['key']
+    // Array access: $arr[0] or $arr['key']
     ArrayAccess {
         array: Box<Expr>,
         index: Box<Expr>,
     },
-    // 对象创建 new ClassName()
+    // Object creation: new ClassName()
     New {
         class_name: String,
         args: Vec<Expr>,
     },
-    // 属性访问 $obj->property
+    // Property access: $obj->property
     PropertyAccess {
         object: Box<Expr>,
         property: String,
     },
-    // 方法调用 $obj->method()
+    // Method call: $obj->method()
     MethodCall {
         object: Box<Expr>,
         method: String,
@@ -141,7 +141,7 @@ pub enum ExprKind {
     },
 }
 
-/// 表达式
+/// Expression
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
@@ -149,16 +149,16 @@ pub struct Expr {
     pub column: u32,
 }
 
-/// 数组元素
+/// Array element
 #[derive(Debug, Clone)]
 pub enum ArrayElement {
-    // 值元素 [1, 2, 3]
+    // Value element: [1, 2, 3]
     Value(Expr),
-    // 键值对元素 ['key' => 'value']
+    // Key-value pair element: ['key' => 'value']
     KeyValue { key: Expr, value: Expr },
 }
 
-/// 字面量
+/// Literal
 #[derive(Debug, Clone)]
 pub enum Literal {
     Null,
@@ -168,7 +168,7 @@ pub enum Literal {
     String(String),
 }
 
-/// 二元操作符
+/// Binary operator
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BinaryOp {
     Add,
@@ -189,7 +189,7 @@ pub enum BinaryOp {
     Concat,
 }
 
-/// 一元操作符
+/// Unary operator
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UnaryOp {
     Not,

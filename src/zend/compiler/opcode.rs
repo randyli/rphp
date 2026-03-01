@@ -1,9 +1,9 @@
 use crate::zend::types::Zval;
 
-/// Opcode 定义
+/// Opcode definitions
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Opcode {
-    // 字面量和变量
+    // Literals and variables
     Nop,
     ConstLong,
     ConstDouble,
@@ -13,14 +13,14 @@ pub enum Opcode {
     LoadVar,
     StoreVar,
 
-    // 算术运算
+    // Arithmetic operations
     Add,
     Sub,
     Mul,
     Div,
     Mod,
 
-    // 比较运算
+    // Comparison operations
     IsEqual,
     IsNotEqual,
     IsIdentical,
@@ -30,64 +30,64 @@ pub enum Opcode {
     IsLessOrEqual,
     IsGreaterOrEqual,
 
-    // 逻辑运算
+    // Logical operations
     BoolNot,
     BoolAnd,
     BoolOr,
 
-    // 字符串运算
+    // String operations
     Concat,
 
-    // 控制流
+    // Control flow
     Jmp,
     JmpZ,
     JmpNZ,
-    Break,      // 跳出循环
-    Continue,   // 继续下一次循环
+    Break,      // Break out of loop
+    Continue,   // Continue to next iteration
 
-    // 函数调用
+    // Function calls
     InitFcall,
     SendVal,
     DoFcall,
     Return,
 
-    // 输出
+    // Output
     Echo,
 
-    // 数组操作
-    InitArray,      // 创建空数组
-    AddArrayElement, // 添加数组元素 (value)
-    AddArrayKeyValue, // 添加键值对 (key, value)
-    ArrayFetch,     // 读取数组元素 $arr[index]
-    ArrayStore,     // 写入数组元素 $arr[index] = value
+    // Array operations
+    InitArray,      // Create empty array
+    AddArrayElement, // Add array element (value)
+    AddArrayKeyValue, // Add key-value pair (key, value)
+    ArrayFetch,     // Read array element $arr[index]
+    ArrayStore,     // Write array element $arr[index] = value
 
-    // 对象操作
-    NewObject,      // 创建对象实例 new ClassName()
-    InitProperty,   // 初始化对象属性
-    FetchProperty,  // 读取对象属性 $obj->property
-    StoreProperty,  // 写入对象属性 $obj->property = value
-    InitMethod,     // 初始化方法调用
-    DoMethodCall,   // 执行方法调用
+    // Object operations
+    NewObject,      // Create object instance: new ClassName()
+    InitProperty,   // Initialize object property
+    FetchProperty,  // Read object property: $obj->property
+    StoreProperty,  // Write object property: $obj->property = value
+    InitMethod,     // Initialize method call
+    DoMethodCall,   // Execute method call
 }
 
-/// 指令操作数
+/// Instruction operand
 #[derive(Debug, Clone)]
 pub enum Operand {
-    Const(usize),      // 常量池索引
-    Var(String),       // 变量名
-    Tmp(u32),          // 临时变量索引
-    JumpTarget(usize), // 跳转目标（指令索引）
-    Literal(i64),      // 立即数
+    Const(usize),      // Constant pool index
+    Var(String),       // Variable name
+    Tmp(u32),          // Temporary variable index
+    JumpTarget(usize), // Jump target (instruction index)
+    Literal(i64),      // Immediate value
 }
 
-/// 指令
+/// Instruction
 #[derive(Debug, Clone)]
 pub struct Instruction {
     pub opcode: Opcode,
     pub operand1: Option<Operand>,
     pub operand2: Option<Operand>,
     pub result: Option<u32>,
-    pub lineno: u32,  // 源代码行号
+    pub lineno: u32,  // Source code line number
 }
 
 impl Instruction {
@@ -134,7 +134,7 @@ impl Default for Instruction {
     }
 }
 
-/// 函数入口
+/// Function entry
 #[derive(Debug, Clone)]
 pub struct FunctionEntry {
     pub name: String,
@@ -143,7 +143,7 @@ pub struct FunctionEntry {
     pub constants: Vec<Zval>,
 }
 
-/// 类属性
+/// Class property
 #[derive(Debug, Clone)]
 pub struct ClassProperty {
     pub name: String,
@@ -151,7 +151,7 @@ pub struct ClassProperty {
     pub default_value: Option<Zval>,
 }
 
-/// 类方法
+/// Class method
 #[derive(Debug, Clone)]
 pub struct ClassMethod {
     pub name: String,
@@ -161,16 +161,16 @@ pub struct ClassMethod {
     pub constants: Vec<Zval>,
 }
 
-/// 类入口
+/// Class entry
 #[derive(Debug, Clone)]
 pub struct ClassEntry {
     pub name: String,
-    pub parent: Option<String>,  // 父类名称
+    pub parent: Option<String>,  // Parent class name
     pub properties: Vec<ClassProperty>,
     pub methods: Vec<ClassMethod>,
 }
 
-/// 编译后的脚本
+/// Compiled script
 #[derive(Debug, Clone)]
 pub struct CompiledScript {
     pub instructions: Vec<Instruction>,

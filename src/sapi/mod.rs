@@ -1,2 +1,2 @@
-// SAPI 模块 - 暂时为空，后续扩展
+// SAPI module - empty for now, to be extended later
 pub mod cli;

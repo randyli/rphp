@@ -6,11 +6,11 @@ use crate::error::CompileError;
 use crate::zend::ast::*;
 use crate::zend::types::Zval;
 
-/// 循环上下文，用于跟踪 break/continue 的跳转目标
+/// Loop context for tracking break/continue jump targets
 struct LoopContext {
-    continue_target: usize,  // continue 跳转的目标位置（循环条件或increment）
-    break_positions: Vec<usize>,  // 需要 patch 的 break 指令位置
-    continue_positions: Vec<usize>,  // 需要 patch 的 continue 指令位置（用于 for 循环）
+    continue_target: usize,  // Target position for continue (loop condition or increment)
+    break_positions: Vec<usize>,  // Break instruction positions that need patching
+    continue_positions: Vec<usize>,  // Continue instruction positions that need patching (for for loops)
 }
 
 pub struct Compiler {
@@ -20,7 +20,7 @@ pub struct Compiler {
     classes: Vec<ClassEntry>,
     temp_counter: u32,
     current_line: u32,
-    loop_stack: Vec<LoopContext>,  // 循环栈，支持嵌套循环
+    loop_stack: Vec<LoopContext>,  // Loop stack for nested loop support
 }
 
 impl Compiler {
@@ -106,13 +106,13 @@ impl Compiler {
                 if self.loop_stack.is_empty() {
                     return Err(CompileError::InvalidBreak);
                 }
-                // 记录 break 指令的位置，稍后需要 patch 跳转目标
+                // Record break instruction position, will need to patch jump target later
                 let break_pos = self.instructions.len();
                 self.emit(
                     Instruction::new(Opcode::Break)
-                        .with_operand1(Operand::JumpTarget(0))  // 占位符，稍后 patch
+                        .with_operand1(Operand::JumpTarget(0))  // Placeholder, will patch later
                 );
-                // 将 break 位置添加到当前循环的 break_positions
+                // Add break position to current loop's break_positions
                 if let Some(loop_ctx) = self.loop_stack.last_mut() {
                     loop_ctx.break_positions.push(break_pos);
                 }
@@ -121,13 +121,13 @@ impl Compiler {
                 if self.loop_stack.is_empty() {
                     return Err(CompileError::InvalidContinue);
                 }
-                // 记录 continue 指令的位置，稍后可能需要 patch
+                // Record continue instruction position, may need to patch later
                 let continue_pos = self.instructions.len();
                 self.emit(
                     Instruction::new(Opcode::Continue)
-                        .with_operand1(Operand::JumpTarget(0))  // 占位符
+                        .with_operand1(Operand::JumpTarget(0))  // Placeholder
                 );
-                // 将 continue 位置添加到当前循环的 continue_positions
+                // Add continue position to current loop's continue_positions
                 if let Some(loop_ctx) = self.loop_stack.last_mut() {
                     loop_ctx.continue_positions.push(continue_pos);
                 }
@@ -145,37 +145,37 @@ impl Compiler {
     ) -> Result<(), CompileError> {
         let cond_tmp = self.compile_expr(condition)?;
 
-        // JmpZ 跳转到 else/elseif 或结束
+        // JmpZ jumps to else/elseif or end
         let jmpz_idx = self.instructions.len();
         self.emit(
             Instruction::new(Opcode::JmpZ)
                 .with_operand1(Operand::Tmp(cond_tmp))
-                .with_operand2(Operand::JumpTarget(0)), // 占位符
+                .with_operand2(Operand::JumpTarget(0)), // Placeholder
         );
 
-        // 编译 then 块
+        // Compile then block
         for stmt in then_block {
             self.compile_statement(stmt)?;
         }
 
-        // 跳过 else 块
+        // Skip else block
         let jmp_end_idx = self.instructions.len();
         self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0)));
 
-        // 更新 JmpZ 目标
+        // Update JmpZ target
         let else_start = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
             self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
         }
 
-        // 编译 elseif 和 else 块（简化处理，暂不支持多个 elseif）
+        // Compile elseif and else blocks (simplified, multiple elseifs not fully supported yet)
         if let Some(else_stmts) = else_block {
             for stmt in else_stmts {
                 self.compile_statement(stmt)?;
             }
         }
 
-        // 更新跳转到结束的目标
+        // Update jump-to-end target
         let end_idx = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
             self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
@@ -191,9 +191,9 @@ impl Compiler {
     ) -> Result<(), CompileError> {
         let loop_start = self.instructions.len();
 
-        // 压入循环上下文
+        // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: loop_start,  // continue 跳回循环开始
+            continue_target: loop_start,  // continue jumps back to loop start
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -204,31 +204,31 @@ impl Compiler {
         self.emit(
             Instruction::new(Opcode::JmpZ)
                 .with_operand1(Operand::Tmp(cond_tmp))
-                .with_operand2(Operand::JumpTarget(0)), // 占位符
+                .with_operand2(Operand::JumpTarget(0)), // Placeholder
         );
 
         for stmt in body {
             self.compile_statement(stmt)?;
         }
 
-        // 跳回循环开始
+        // Jump back to loop start
         self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(loop_start)));
 
-        // 更新 JmpZ 目标
+        // Update JmpZ target
         let loop_end = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
             self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
         }
 
-        // 弹出循环上下文，patch 所有 break 和 continue 指令
+        // Pop loop context, patch all break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break 指令
+            // Patch break instructions
             for break_pos in loop_ctx.break_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
                     self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
                 }
             }
-            // Patch continue 指令
+            // Patch continue instructions
             for continue_pos in loop_ctx.continue_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
                     self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(loop_start));
@@ -246,14 +246,14 @@ impl Compiler {
         increment: &Option<Box<Expr>>,
         body: &[Statement],
     ) -> Result<(), CompileError> {
-        // 初始化
+        // Initialization
         if let Some(init_expr) = init {
             self.compile_expr(init_expr)?;
         }
 
         let loop_start = self.instructions.len();
 
-        // 条件
+        // Condition
         let cond_tmp = if let Some(cond_expr) = condition {
             self.compile_expr(cond_expr)?
         } else {
@@ -274,44 +274,44 @@ impl Compiler {
                 .with_operand2(Operand::JumpTarget(0)),
         );
 
-        // 压入循环上下文（continue_target 稍后更新）
+        // Push loop context(continue_target will be updated later)
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // 占位符，稍后更新
+            continue_target: 0,  // Placeholder, will update later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
 
-        // 循环体
+        // Loop body
         for stmt in body {
             self.compile_statement(stmt)?;
         }
 
-        // 增量部分（continue 应该跳到这里）
+        // Increment part (continue should jump here)
         let increment_pos = self.instructions.len();
 
         if let Some(inc_expr) = increment {
             self.compile_expr(inc_expr)?;
         }
 
-        // 跳回循环开始
+        // Jump back to loop start
         self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(loop_start)));
 
-        // 更新 JmpZ 目标
+        // Update JmpZ target
         let loop_end = self.instructions.len();
         if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
             self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
         }
 
-        // 弹出循环上下文，patch break 和 continue 指令
+        // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break 指令
+            // Patch break instructions
             for break_pos in loop_ctx.break_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
                     self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
                 }
             }
 
-            // Patch continue 指令 - 跳到 increment 位置
+            // Patch continue instructions - jump to increment position
             for continue_pos in loop_ctx.continue_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
                     self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
@@ -351,9 +351,9 @@ impl Compiler {
 
         let loop_start = self.instructions.len();
 
-        // 压入循环上下文
+        // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // 稍后更新为 increment 位置
+            continue_target: 0,  // Will update to increment position later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -421,7 +421,7 @@ impl Compiler {
             self.compile_statement(stmt)?;
         }
 
-        // Increment index: index = index + 1 (continue 应该跳到这里)
+        // Increment index: index = index + 1 (continue should jump here)
         let increment_pos = self.instructions.len();
 
         let current_index_tmp = self.alloc_temp();
@@ -465,16 +465,16 @@ impl Compiler {
             self.instructions[jmpnz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
         }
 
-        // 弹出循环上下文，patch break 和 continue 指令
+        // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break 指令
+            // Patch break instructions
             for break_pos in loop_ctx.break_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
                     self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
                 }
             }
 
-            // Patch continue 指令 - 跳到 increment 位置
+            // Patch continue instructions - jump to increment position
             for continue_pos in loop_ctx.continue_positions {
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
                     self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
@@ -497,7 +497,7 @@ impl Compiler {
             func_compiler.compile_statement(stmt)?;
         }
 
-        // 如果函数没有显式 return，添加一个返回 null
+        // If function has no explicit return, add a return null
         func_compiler.emit(Instruction::new(Opcode::Return));
 
         let func_entry = FunctionEntry {
@@ -645,7 +645,7 @@ impl Compiler {
                 let opcode = match op {
                     UnaryOp::Not => Opcode::BoolNot,
                     UnaryOp::Minus => {
-                        // -x 编译为 0 - x
+                        // -x compiles to 0 - x
                         let zero_tmp = self.alloc_temp();
                         let const_idx = self.add_constant(Zval::new_long(0));
                         self.emit(
@@ -661,7 +661,7 @@ impl Compiler {
                         );
                         return Ok(result_tmp);
                     }
-                    UnaryOp::Plus => return Ok(operand_tmp), // +x 就是 x
+                    UnaryOp::Plus => return Ok(operand_tmp), // +x is just x
                 };
 
                 self.emit(
@@ -685,12 +685,12 @@ impl Compiler {
                         Ok(value_tmp)
                     }
                     ExprKind::ArrayAccess { array, index } => {
-                        // 数组元素赋值 $arr[index] = value
+                        // Array element assignment: $arr[index] = value
                         let array_tmp = self.compile_expr(array)?;
                         let index_tmp = self.compile_expr(index)?;
 
                         // ArrayStore: array_tmp[index_tmp] = value_tmp
-                        // 使用result存储array_tmp
+                        // Use result to store array_tmp
                         self.emit(
                             Instruction::new(Opcode::ArrayStore)
                                 .with_operand1(Operand::Tmp(index_tmp))
@@ -700,7 +700,7 @@ impl Compiler {
                         Ok(value_tmp)
                     }
                     ExprKind::PropertyAccess { object, property } => {
-                        // 对象属性赋值 $obj->property = value
+                        // Object property assignment: $obj->property = value
                         let object_tmp = self.compile_expr(object)?;
                         let property_idx = self.add_constant(Zval::new_string(property.clone()));
 
@@ -719,18 +719,18 @@ impl Compiler {
                 }
             }
             ExprKind::Call { callee, args } => {
-                // 初始化函数调用
+                // Initialize function call
                 self.emit(
                     Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(callee.clone())),
                 );
 
-                // 传递参数
+                // Pass arguments
                 for arg in args {
                     let arg_tmp = self.compile_expr(arg)?;
                     self.emit(Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)));
                 }
 
-                // 执行调用
+                // Execute call
                 let result_tmp = self.alloc_temp();
                 self.emit(Instruction::new(Opcode::DoFcall).with_result(result_tmp));
 
@@ -751,7 +751,7 @@ impl Compiler {
                         .with_operand2(Operand::JumpTarget(0)),
                 );
 
-                // Then 分支
+                // Then branch
                 let then_tmp = self.compile_expr(then_expr)?;
                 self.emit(
                     Instruction::new(Opcode::StoreVar)
@@ -762,7 +762,7 @@ impl Compiler {
                 let jmp_end_idx = self.instructions.len();
                 self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0)));
 
-                // Else 分支
+                // Else branch
                 let else_start = self.instructions.len();
                 if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
                     self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
@@ -783,11 +783,11 @@ impl Compiler {
                 Ok(result_tmp)
             }
             ExprKind::ArrayLiteral { elements } => {
-                // 创建空数组
+                // Create empty array
                 let array_tmp = self.alloc_temp();
                 self.emit(Instruction::new(Opcode::InitArray).with_result(array_tmp));
 
-                // 添加元素
+                // Add elements
                 for element in elements {
                     match element {
                         crate::zend::ast::ArrayElement::Value(value_expr) => {
@@ -801,8 +801,8 @@ impl Compiler {
                         crate::zend::ast::ArrayElement::KeyValue { key, value } => {
                             let key_tmp = self.compile_expr(key)?;
                             let value_tmp = self.compile_expr(value)?;
-                            // 使用三个操作数：array, key, value
-                            // 由于Instruction只有两个operand，我们需要用result存储array
+                            // Use three operands: array, key, value
+                            // Since Instruction only has two operands, we need to use result to store array
                             self.emit(
                                 Instruction::new(Opcode::AddArrayKeyValue)
                                     .with_operand1(Operand::Tmp(key_tmp))

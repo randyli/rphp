@@ -12,13 +12,13 @@ fn main() {
 
     let filename = &args[1];
 
-    // 读取源文件
+    // Read source file
     let source = fs::read_to_string(filename).unwrap_or_else(|e| {
         eprintln!("Error reading file {}: {}", filename, e);
         std::process::exit(1);
     });
 
-    // 执行
+    // Execute
     match execute_script(&source) {
         Ok(_) => {}
         Err(e) => {

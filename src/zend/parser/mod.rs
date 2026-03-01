@@ -15,7 +15,7 @@ impl Parser {
     pub fn parse(&mut self) -> Result<Program, ParseError> {
         let mut statements = Vec::new();
 
-        // 跳过 <?php 如果存在
+        // Skip <?php if present
         if self.match_token(&TokenType::PhpOpen) {
             self.advance();
         }
@@ -185,12 +185,12 @@ impl Parser {
         self.advance(); // consume 'foreach'
         self.consume(&TokenType::OpenParen, "Expected '(' after 'foreach'")?;
 
-        // 解析数组表达式
+        // Parse array expression
         let array = self.parse_expression()?;
 
         self.consume(&TokenType::As, "Expected 'as' in foreach")?;
 
-        // 检查是否有键 => 值的形式
+        // Check if it's key => value form
         let first_var = match &self.current_token().token_type {
             TokenType::Variable(name) => {
                 let var_name = name.clone();
@@ -317,7 +317,7 @@ impl Parser {
         let mut methods = Vec::new();
 
         while !self.match_token(&TokenType::CloseBrace) && !self.is_at_end() {
-            // 解析可见性修饰符
+            // Parse visibility modifier
             let visibility = match &self.current_token().token_type {
                 TokenType::Public => {
                     self.advance();
@@ -334,9 +334,9 @@ impl Parser {
                 _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
             };
 
-            // 检查是否是方法（function 关键字）或属性（$variable）
+            // Check if it's a method (function keyword) or property ($variable)
             if self.match_token(&TokenType::Function) {
-                // 解析方法
+                // Parse method
                 self.advance(); // consume 'function'
 
                 let method_name = match &self.current_token().token_type {
@@ -383,7 +383,7 @@ impl Parser {
                     body,
                 });
             } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
-                // 解析属性
+                // Parse property
                 let prop_name = var_name.clone();
                 self.advance();
 
@@ -463,7 +463,7 @@ impl Parser {
             self.consume(&TokenType::CloseBrace, "Expected '}' after block")?;
             Ok(statements)
         } else {
-            // 单条语句
+            // Single statement
             Ok(vec![self.parse_statement()?])
         }
     }
@@ -723,7 +723,7 @@ impl Parser {
         loop {
             match &self.current_token().token_type {
                 TokenType::OpenParen => {
-                    // 函数调用
+                    // Function call
                     if let ExprKind::Variable(name) = &expr.kind {
                         let name = name.clone();
                         let line = expr.line;
@@ -752,7 +752,7 @@ impl Parser {
                     }
                 }
                 TokenType::OpenBracket => {
-                    // 数组访问 $arr[index]
+                    // Array access $arr[index]
                     let line = expr.line;
                     let column = expr.column;
                     self.advance();
@@ -768,7 +768,7 @@ impl Parser {
                     };
                 }
                 TokenType::ObjectOperator => {
-                    // 对象属性访问或方法调用 $obj->property 或 $obj->method()
+                    // Object property access or method call: $obj->property or $obj->method()
                     let line = expr.line;
                     let column = expr.column;
                     self.advance();
@@ -781,9 +781,9 @@ impl Parser {
                         _ => return Err(self.error("Expected property or method name after '->'")),
                     };
 
-                    // 检查是否是方法调用（后面跟着括号）
+                    // Check if it's a method call (followed by parentheses)
                     if self.match_token(&TokenType::OpenParen) {
-                        // 方法调用 $obj->method()
+                        // Method call $obj->method()
                         self.advance();
                         let mut args = Vec::new();
 
@@ -808,7 +808,7 @@ impl Parser {
                             column,
                         };
                     } else {
-                        // 属性访问 $obj->property
+                        // Property access $obj->property
                         expr = Expr {
                             kind: ExprKind::PropertyAccess {
                                 object: Box::new(expr),
@@ -907,11 +907,11 @@ impl Parser {
                 Ok(expr)
             }
             TokenType::OpenBracket => {
-                // 数组字面量 [1, 2, 3] 或 ['key' => 'value']
+                // Array literal [1, 2, 3] or ['key' => 'value']
                 self.parse_array_literal()
             }
             TokenType::New => {
-                // 对象创建 new ClassName()
+                // Object creation: new ClassName()
                 self.advance(); // consume 'new'
 
                 let class_name = match &self.current_token().token_type {
@@ -959,7 +959,7 @@ impl Parser {
             loop {
                 let first_expr = self.parse_expression()?;
 
-                // 检查是否是键值对 (key => value)
+                // Check if it's a key-value pair (key => value)
                 if self.match_token(&TokenType::DoubleArrow) {
                     self.advance();
                     let value = self.parse_expression()?;
@@ -976,7 +976,7 @@ impl Parser {
                 }
                 self.advance();
 
-                // 允许尾随逗号
+                // Allow trailing comma
                 if self.match_token(&TokenType::CloseBracket) {
                     break;
                 }
@@ -991,7 +991,7 @@ impl Parser {
         })
     }
 
-    // 辅助方法
+    // Helper methods
     fn current_token(&self) -> &Token {
         &self.tokens[self.current]
     }
