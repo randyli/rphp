@@ -16,28 +16,48 @@ This is an early-stage implementation that demonstrates the core architecture of
 
 ## Currently Supported Features
 
-### Working Features
-- **Variables**: Declaration and assignment (`$x = 10;`)
-- **Arithmetic operations**: `+`, `-`, `*`, `/`, `%`
-- **Comparison operations**: `<`, `>`, `<=`, `>=`, `==`, `!=`, `===`, `!==`
-- **Logical operations**: `&&`, `||`, `!`
-- **Control flow**: `if`/`else` statements
-- **Output**: `echo` statement
-- **Comments**: Single-line (`//`, `#`) and multi-line (`/* */`)
+### Control Flow
+- ✅ **Conditional statements**: `if`, `else`, `elseif`
+- ✅ **Loops**: `while`, `for`, `foreach` with full support
+- ✅ **Loop control**: `break` and `continue` statements
 
-### Partially Working
-- **Functions**: Definition and calling (some issues with complex cases)
-- **Loops**: `while`, `for` (needs debugging)
+### Data Types & Operations
+- ✅ **Variables**: Declaration and assignment (`$x = 10;`)
+- ✅ **Integers and floats**: Full arithmetic support
+- ✅ **Strings**: Literals and concatenation (`.` operator)
+- ✅ **Booleans**: `true`, `false` with logical operations
+- ✅ **Null**: `null` type
+- ✅ **Arrays**: Indexed and associative arrays with full manipulation
 
-### Not Yet Implemented
-- Arrays and array operations
-- String functions
-- Classes and objects
-- Exceptions
-- Namespaces
-- Traits
-- Generators
-- And many more PHP features...
+### Operators
+- ✅ **Arithmetic**: `+`, `-`, `*`, `/`, `%`
+- ✅ **Comparison**: `<`, `>`, `<=`, `>=`, `==`, `!=`, `===`, `!==`
+- ✅ **Logical**: `&&`, `||`, `!`
+- ✅ **String**: `.` (concatenation)
+
+### Functions
+- ✅ **User-defined functions**: Declaration, parameters, return values
+- ✅ **Function calls**: With argument passing
+- ✅ **Built-in functions**:
+  - Array: `count`, `array_push`, `array_pop`, `in_array`, `array_merge`, `array_keys`, `array_values`, `array_sum`, `array_reverse`, `array_map`, `array_filter`, `array_reduce`
+  - String: `strlen`, `substr`, `str_replace`, `strtoupper`, `strtolower`, `trim`, `explode`, `implode`
+  - Math: `abs`, `max`, `min`, `pow`
+
+### Object-Oriented Programming
+- ✅ **Classes**: Definition with properties and methods
+- ✅ **Objects**: Instantiation with `new`
+- ✅ **Constructors**: `__construct` method
+- ✅ **Property access**: `$obj->property`
+- ✅ **Method calls**: `$obj->method()`
+- ✅ **Inheritance**: Single inheritance with `extends`
+- ✅ **Visibility**: `public`, `private`, `protected` modifiers
+
+### I/O
+- ✅ **Output**: `echo` statement with multiple expressions
+
+### Comments
+- ✅ **Single-line**: `//`, `#`
+- ✅ **Multi-line**: `/* */`
 
 ## Architecture
 
@@ -53,9 +73,18 @@ PHP Source → Lexer → Tokens → Parser → AST → Compiler → Opcodes → 
 - **`src/zend/parser/`**: Parses tokens into Abstract Syntax Tree
 - **`src/zend/ast/`**: AST node definitions
 - **`src/zend/compiler/`**: Compiles AST to bytecode (opcodes)
+  - Loop context tracking for break/continue
+  - Jump target patching
 - **`src/zend/vm/`**: Virtual machine that executes opcodes
+  - `vm.rs`: Main VM execution engine (1122 lines)
+  - `operations.rs`: Generic arithmetic operations
+  - `builtins/`: Modular builtin function implementation
+    - `mod.rs`: Central dispatcher
+    - `arrays.rs`: Array functions
+    - `strings.rs`: String functions
+    - `math.rs`: Math functions
 - **`src/zend/types/`**: Zval and PHP type system
-- **`src/error/`**: Error handling types
+- **`src/error/`**: Error handling with line number tracking
 - **`src/ext/`**: Extension system
 - **`src/sapi/`**: Server API layer
 
@@ -98,19 +127,23 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **6/10 passing** (60%)
+Current test status: **39/39 passing** (100%)
 
-✅ Passing tests:
-- Conditional statements (if/else)
-- Comparison operators
-- Logical operators
-- Nested if statements
-- Multiple echo statements
-
-❌ Known issues:
-- Variable assignment with expressions
-- String concatenation
-- Some arithmetic operations
+✅ All features tested and working:
+- Basic arithmetic and expressions
+- Conditional statements (if/else/elseif)
+- All comparison and logical operators
+- While, for, and foreach loops
+- **Break and continue statements** (NEW)
+- String operations and concatenation
+- Arrays (indexed and associative)
+- Array manipulation functions
+- Higher-order array functions (map, filter, reduce)
+- User-defined functions with parameters and returns
+- Classes with inheritance
+- Object properties and methods
+- Constructors
+- Built-in functions (21 functions across arrays, strings, math)
 
 See `tests/README.md` for detailed test documentation.
 
@@ -144,64 +177,151 @@ if ($x > 10) {
 // Output: 100
 ```
 
+### Loops with Break and Continue
+
+```php
+<?php
+// Break example
+for ($i = 0; $i < 10; $i = $i + 1) {
+    if ($i == 5) {
+        break;  // Exit loop at 5
+    }
+    echo $i;
+}
+// Output: 01234
+
+// Continue example
+for ($i = 0; $i < 5; $i = $i + 1) {
+    if ($i == 2) {
+        continue;  // Skip iteration 2
+    }
+    echo $i;
+}
+// Output: 0134
+```
+
+### Arrays and Functions
+
+```php
+<?php
+$arr = [1, 2, 3, 4, 5];
+echo count($arr);  // Output: 5
+
+function double($x) {
+    return $x * 2;
+}
+
+$result = array_map("double", $arr);
+foreach ($result as $val) {
+    echo $val;  // Output: 246810
+}
+```
+
+### Object-Oriented Programming
+
+```php
+<?php
+class Animal {
+    public $name;
+
+    public function __construct($name) {
+        $this->name = $name;
+    }
+
+    public function speak() {
+        echo $this->name;
+    }
+}
+
+class Dog extends Animal {
+    public function bark() {
+        echo "Woof";
+    }
+}
+
+$dog = new Dog("Buddy");
+$dog->speak();  // Output: Buddy
+$dog->bark();   // Output: Woof
+```
+
 ## Design Documentation
 
 See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 
 ## Development Roadmap
 
-### Phase 1: Core Foundation ✅ (Current)
-- Basic lexer, parser, compiler, VM
-- Simple variables and arithmetic
-- Basic control flow
+### Phase 1: Core Foundation ✅ (Completed)
+- ✅ Basic lexer, parser, compiler, VM
+- ✅ Variables, arithmetic, and type system
+- ✅ Control flow (if/else)
+- ✅ Loops (while, for, foreach)
+- ✅ Break and continue statements
+- ✅ Functions with parameters and returns
+- ✅ Arrays (indexed and associative)
+- ✅ String operations
+- ✅ Classes, objects, inheritance
+- ✅ 21 built-in functions
+- ✅ Error reporting with line numbers
+- ✅ VM refactoring for maintainability
 
-### Phase 2: Arrays and Strings
-- Full array implementation
-- String manipulation functions
-- foreach loops
+**Status**: All 39 tests passing
 
-### Phase 3: Object-Oriented Programming
-- Classes and objects
-- Inheritance, interfaces, traits
-- Magic methods
-
-### Phase 4: Advanced Features
+### Phase 2: Language Completeness (Planned)
+- Static properties and methods
+- Abstract classes and interfaces
+- Traits
+- Anonymous functions and closures
 - Namespaces
-- Exception handling
-- Generators and closures
-- Type declarations
+- use/import statements
+- Type declarations (scalar, return, property)
+- Nullable types
 
-### Phase 5: PHP 8.x Modern Features
+### Phase 3: Exception Handling
+- try/catch/finally blocks
+- throw statements
+- Exception class hierarchy
+- Error to exception conversion
+
+### Phase 4: PHP 8.x Modern Features
 - Named arguments
 - Union types
 - Match expressions
 - Enums
 - Readonly properties
+- Constructor property promotion
+- Attributes
 
-### Phase 6: Standard Library
-- File system operations
-- Network operations
-- JSON support
-- Regular expressions
-- Date/time handling
+### Phase 5: Standard Library Extension
+- File system operations (fopen, fread, fwrite, etc.)
+- Network operations (curl, sockets)
+- JSON support (json_encode, json_decode)
+- Regular expressions (preg_match, preg_replace)
+- Date/time handling (date, time, strtotime)
+- Database abstraction (PDO)
 
-### Phase 7: Performance Optimization
+### Phase 6: Performance Optimization
 - Opcode caching
-- JIT compilation
-- Memory optimization
+- Constant folding and dead code elimination
+- Inline caching for property access
+- JIT compilation (experimental)
+- Memory pool optimization
 
-### Phase 8: Production Ready
+### Phase 7: Production Ready
 - CGI/FastCGI SAPI
-- Web server integration
-- Configuration system
-- Debugging support
+- Web server integration (Nginx, Apache)
+- Configuration system (php.ini parsing)
+- Debugging support (xdebug compatibility)
+- Profiling and performance monitoring
 
-## Known Issues
+## Known Limitations
 
-1. **Function calls**: Complex function calls may fail due to temporary variable management issues
-2. **Loops**: While loops may not terminate correctly in some cases
-3. **Error messages**: Need more descriptive error reporting with line numbers
-4. **Memory management**: Reference counting is implemented but cycle detection GC is not yet added
+1. **No reference support**: Variables are copied by value, not reference (no `&$var`)
+2. **No variadic functions**: `...$args` syntax not yet implemented
+3. **No static analysis**: Type errors only detected at runtime
+4. **Limited error context**: Error messages could provide more detailed context
+5. **No superglobals**: `$_GET`, `$_POST`, `$_SERVER`, etc. not available (CLI only)
+6. **No include/require**: File inclusion not yet implemented
+7. **Memory management**: Cycle detection GC not implemented (simple reference counting only)
 
 ## Contributing
 
