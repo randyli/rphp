@@ -871,6 +871,45 @@ impl ZendVM {
         Ok(return_value)
     }
 
+    fn call_user_function(
+        &mut self,
+        func_name: &str,
+        args: Vec<Zval>
+    ) -> Result<Zval, RuntimeError> {
+        let func_entry = self.functions.get(func_name).cloned()
+            .ok_or_else(|| RuntimeError::new(
+                format!("Call to undefined function {}", func_name),
+                0
+            ))?;
+
+        if args.len() != func_entry.params.len() {
+            return Err(RuntimeError::new(
+                format!(
+                    "{}() expects exactly {} parameters, {} given",
+                    func_name, func_entry.params.len(), args.len()
+                ),
+                0
+            ));
+        }
+
+        let mut new_frame = ExecutionFrame::new();
+        new_frame.instructions = func_entry.instructions.clone();
+
+        for (param_name, arg_val) in func_entry.params.iter().zip(args.iter()) {
+            new_frame.symbol_table.insert(param_name.clone(), arg_val.clone());
+        }
+
+        self.call_stack.push(std::mem::replace(&mut self.current_frame, new_frame));
+
+        let result = self.run();
+
+        let mut called_frame = self.call_stack.pop().unwrap();
+        std::mem::swap(&mut self.current_frame, &mut called_frame);
+
+        result?;
+        Ok(called_frame.return_value.unwrap_or_else(|| Zval::new_null()))
+    }
+
     fn call_builtin_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Option<Zval>, RuntimeError> {
         match name {
             // Array functions
