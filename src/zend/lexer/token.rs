@@ -34,6 +34,8 @@ pub enum TokenType {
     Abstract,     // abstract keyword
     Interface,    // interface keyword
     Implements,   // implements keyword
+    Fn,           // fn (arrow function keyword)
+    Use,          // use (closure variable capture)
 
     // Type keywords
     Int,

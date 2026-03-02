@@ -74,6 +74,9 @@ pub enum Opcode {
     StoreStaticProperty,  // Write static property: ClassName::$property = value
     InitStaticMethod,     // Initialize static method call
     DoStaticMethodCall,   // Execute static method call
+
+    // Closure operations
+    CreateClosure,  // Create closure from compiled data
 }
 
 /// Instruction operand
@@ -180,6 +183,15 @@ pub struct ClassEntry {
     pub methods: Vec<ClassMethod>,
 }
 
+/// Closure data - compiled anonymous function with captured variables
+#[derive(Debug, Clone)]
+pub struct ClosureData {
+    pub params: Vec<String>,
+    pub instructions: Vec<Instruction>,
+    pub constants: Vec<Zval>,
+    pub use_vars: Vec<String>,  // names of variables to capture at creation time
+}
+
 /// Compiled script
 #[derive(Debug, Clone)]
 pub struct CompiledScript {
@@ -187,4 +199,5 @@ pub struct CompiledScript {
     pub constants: Vec<Zval>,
     pub functions: Vec<FunctionEntry>,
     pub classes: Vec<ClassEntry>,
+    pub closures: Vec<ClosureData>,  // Compiled closures
 }

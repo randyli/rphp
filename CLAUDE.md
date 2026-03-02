@@ -151,14 +151,11 @@ Each method has its own constant pool (like functions). The VM **must** switch c
 ### Known Limitations
 1. No reference support (`&$var`)
 2. No variadic functions (`...$args`)
-3. No static properties/methods
-4. No abstract classes or interfaces
-5. No traits
-6. No anonymous functions/closures
-7. No namespaces
-8. No include/require
-9. No superglobals ($_GET, $_POST, etc.)
-10. Foreach optimized for numeric arrays (associative iteration works but uses numeric indices)
+3. No traits
+4. No namespaces
+5. No include/require
+6. No superglobals ($_GET, $_POST, etc.)
+7. Foreach optimized for numeric arrays (associative iteration works but uses numeric indices)
 
 ## Development Guidelines
 

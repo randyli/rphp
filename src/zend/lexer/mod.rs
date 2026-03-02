@@ -393,6 +393,8 @@ impl Lexer {
             "abstract" => TokenType::Abstract,
             "interface" => TokenType::Interface,
             "implements" => TokenType::Implements,
+            "fn" => TokenType::Fn,
+            "use" => TokenType::Use,
             // Type keywords
             "int" => TokenType::Int,
             "float" => TokenType::Float,

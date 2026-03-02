@@ -1138,6 +1138,136 @@ impl Parser {
                     column,
                 })
             }
+            TokenType::Function => {
+                // Anonymous function: function($x) use ($y) { ... }
+                self.advance(); // consume 'function'
+                self.consume(&TokenType::OpenParen, "Expected '(' after 'function'")?;
+
+                let mut params = Vec::new();
+                if !self.match_token(&TokenType::CloseParen) {
+                    loop {
+                        let type_decl = if self.is_type_keyword() {
+                            Some(self.parse_type_declaration()?)
+                        } else {
+                            None
+                        };
+                        match &self.current_token().token_type {
+                            TokenType::Variable(var_name) => {
+                                let param_name = var_name.clone();
+                                self.advance();
+                                params.push(Parameter {
+                                    name: param_name,
+                                    type_decl,
+                                    default_value: None,
+                                });
+                            }
+                            _ => return Err(self.error("Expected parameter name")),
+                        }
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                }
+                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
+
+                // Parse return type
+                let return_type = if self.match_token(&TokenType::Colon) {
+                    self.advance();
+                    Some(self.parse_type_declaration()?)
+                } else {
+                    None
+                };
+
+                // Parse use clause: use ($x, $y)
+                let mut use_vars = Vec::new();
+                if self.match_token(&TokenType::Use) {
+                    self.advance(); // consume 'use'
+                    self.consume(&TokenType::OpenParen, "Expected '(' after 'use'")?;
+                    loop {
+                        match &self.current_token().token_type {
+                            TokenType::Variable(var_name) => {
+                                use_vars.push(var_name.clone());
+                                self.advance();
+                            }
+                            _ => return Err(self.error("Expected variable name in use clause")),
+                        }
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                    self.consume(&TokenType::CloseParen, "Expected ')' after use clause")?;
+                }
+
+                let body = self.parse_block()?;
+
+                Ok(Expr {
+                    kind: ExprKind::Closure {
+                        params,
+                        return_type,
+                        use_vars,
+                        body,
+                    },
+                    line,
+                    column,
+                })
+            }
+            TokenType::Fn => {
+                // Arrow function: fn($x) => $x * 2
+                self.advance(); // consume 'fn'
+                self.consume(&TokenType::OpenParen, "Expected '(' after 'fn'")?;
+
+                let mut params = Vec::new();
+                if !self.match_token(&TokenType::CloseParen) {
+                    loop {
+                        let type_decl = if self.is_type_keyword() {
+                            Some(self.parse_type_declaration()?)
+                        } else {
+                            None
+                        };
+                        match &self.current_token().token_type {
+                            TokenType::Variable(var_name) => {
+                                let param_name = var_name.clone();
+                                self.advance();
+                                params.push(Parameter {
+                                    name: param_name,
+                                    type_decl,
+                                    default_value: None,
+                                });
+                            }
+                            _ => return Err(self.error("Expected parameter name")),
+                        }
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                }
+                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
+
+                // Parse optional return type
+                let return_type = if self.match_token(&TokenType::Colon) {
+                    self.advance();
+                    Some(self.parse_type_declaration()?)
+                } else {
+                    None
+                };
+
+                self.consume(&TokenType::DoubleArrow, "Expected '=>' after arrow function parameters")?;
+
+                let expr = self.parse_expression()?;
+
+                Ok(Expr {
+                    kind: ExprKind::ArrowFunction {
+                        params,
+                        return_type,
+                        expr: Box::new(expr),
+                    },
+                    line,
+                    column,
+                })
+            }
             _ => Err(self.error("Expected expression")),
         }
     }

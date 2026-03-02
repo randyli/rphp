@@ -193,6 +193,19 @@ pub enum ExprKind {
         method: String,
         args: Vec<Expr>,
     },
+    /// Anonymous function: function($x, $y) use ($z) { ... }
+    Closure {
+        params: Vec<Parameter>,
+        return_type: Option<TypeDeclaration>,
+        use_vars: Vec<String>,
+        body: Vec<Statement>,
+    },
+    /// Arrow function: fn($x) => $x * 2
+    ArrowFunction {
+        params: Vec<Parameter>,
+        return_type: Option<TypeDeclaration>,
+        expr: Box<Expr>,
+    },
 }
 
 /// Expression

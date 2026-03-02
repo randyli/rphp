@@ -1,6 +1,8 @@
 use crate::error::RuntimeError;
 use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
+use crate::zend::compiler::opcode::ClosureData;
 use crate::zend::types::{Zval, ZvalValue};
+use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use std::collections::HashMap;
 
@@ -13,6 +15,7 @@ pub struct ZendVM {
     global_symbol_table: HashMap<String, Zval>,
     functions: HashMap<String, FunctionEntry>,
     classes: HashMap<String, ClassEntry>,
+    closures: Vec<ClosureData>,
 
     // Static member storage: ClassName -> PropertyName -> Value
     static_properties: HashMap<String, HashMap<String, Zval>>,
@@ -81,6 +84,7 @@ impl ZendVM {
             global_symbol_table: HashMap::new(),
             functions: HashMap::new(),
             classes: HashMap::new(),
+            closures: Vec::new(),
             static_properties: HashMap::new(),
             constants: Vec::new(),
             current_class: None,
@@ -99,6 +103,11 @@ impl ZendVM {
         // Register classes
         for class in script.classes {
             self.classes.insert(class.name.clone(), class);
+        }
+
+        // Register closures
+        for closure_data in &script.closures {
+            self.closures.push(closure_data.clone());
         }
 
         self.current_frame.instructions = script.instructions;
@@ -742,6 +751,34 @@ impl ZendVM {
                 }
             }
 
+            Opcode::CreateClosure => {
+                // Create closure from compiled data
+                if let (Some(Operand::Const(closure_idx)), Some(result_idx)) =
+                    (&inst.operand1, inst.result)
+                {
+                    let closure_data = self.closures[*closure_idx].clone();
+
+                    // Capture variables from current scope
+                    let mut captured = HashMap::new();
+                    for var_name in &closure_data.use_vars {
+                        if let Some(val) = self.current_frame.symbol_table.get(var_name as &str) {
+                            captured.insert(var_name.clone(), val.clone());
+                        } else if let Some(val) = self.global_symbol_table.get(var_name as &str) {
+                            captured.insert(var_name.clone(), val.clone());
+                        }
+                    }
+
+                    let closure_val = ClosureValue {
+                        params: closure_data.params.clone(),
+                        instructions: closure_data.instructions.clone(),
+                        constants: closure_data.constants.clone(),
+                        captured_vars: captured,
+                    };
+
+                    self.set_temp(result_idx, Zval::new_closure(closure_val));
+                }
+            }
+
             Opcode::InitProperty => {
                 // Initialize object property (not needed for now, already handled in NewObject)
             }
@@ -869,6 +906,17 @@ impl ZendVM {
     fn call_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] call_function({}) START", name);
+        }
+
+        // Check if name is a variable holding a closure
+        let closure_val = self.current_frame.symbol_table.get(name).cloned()
+            .or_else(|| self.global_symbol_table.get(name).cloned());
+
+        if let Some(ref zval) = closure_val {
+            if let ZvalValue::Closure(closure_rc) = &zval.value {
+                let closure = closure_rc.borrow();
+                return self.call_closure(&closure, args, lineno);
+            }
         }
 
         // Check for built-in functions first
@@ -1105,6 +1153,46 @@ impl ZendVM {
         Ok(())
     }
 
+    fn call_closure(&mut self, closure: &ClosureValue, args: Vec<Zval>, _lineno: u32) -> Result<Zval, RuntimeError> {
+        let mut new_frame = ExecutionFrame::new();
+        new_frame.instructions = closure.instructions.clone();
+        new_frame.constants = closure.constants.clone();
+
+        // Inject captured variables first
+        for (name, val) in &closure.captured_vars {
+            new_frame.symbol_table.insert(name.clone(), val.clone());
+        }
+
+        // Bind parameters (can override captured vars if same name)
+        for (i, param_name) in closure.params.iter().enumerate() {
+            if let Some(arg) = args.get(i) {
+                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+            }
+        }
+
+        let old_frame = std::mem::replace(&mut self.current_frame, new_frame);
+        self.call_stack.push(old_frame);
+
+        self.run()?;
+
+        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+
+        if let Some(caller_frame) = self.call_stack.pop() {
+            self.current_frame = caller_frame;
+        }
+
+        Ok(return_value)
+    }
+
+    fn call_closure_zval(&mut self, closure_zval: &Zval, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+        if let ZvalValue::Closure(closure_rc) = &closure_zval.value {
+            let closure = closure_rc.borrow();
+            self.call_closure(&closure, args, lineno)
+        } else {
+            Err(RuntimeError::new("Expected closure".to_string(), lineno))
+        }
+    }
+
     fn call_user_function(
         &mut self,
         func_name: &str,
@@ -1161,12 +1249,18 @@ impl ZendVM {
                     ));
                 }
 
-                let func_name = match &args[0].value {
-                    ZvalValue::String(s) => s.borrow().val.clone(),
-                    _ => return Err(RuntimeError::new(
-                        "array_map() expects parameter 1 to be a valid callback".to_string(),
-                        lineno
-                    )),
+                let callback = args[0].clone();
+                let is_closure = matches!(&callback.value, ZvalValue::Closure(_));
+                let func_name = if !is_closure {
+                    match &callback.value {
+                        ZvalValue::String(s) => Some(s.borrow().val.clone()),
+                        _ => return Err(RuntimeError::new(
+                            "array_map() expects parameter 1 to be a valid callback".to_string(),
+                            lineno
+                        )),
+                    }
+                } else {
+                    None
                 };
 
                 let array = match &args[1].value {
@@ -1177,9 +1271,9 @@ impl ZendVM {
                     )),
                 };
 
-                if !self.functions.contains_key(func_name.as_str()) {
+                if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
                     return Err(RuntimeError::new(
-                        format!("array_map(): callback function '{}' not found", func_name),
+                        format!("array_map(): callback function '{}' not found", func_name.as_ref().unwrap()),
                         lineno
                     ));
                 }
@@ -1201,7 +1295,11 @@ impl ZendVM {
 
                 // Now call the function for each value
                 for (key, val) in values {
-                    let mapped_val = self.call_user_function(&func_name, vec![val.clone()])?;
+                    let mapped_val = if is_closure {
+                        self.call_closure_zval(&callback, vec![val.clone()], lineno)?
+                    } else {
+                        self.call_user_function(func_name.as_ref().unwrap(), vec![val.clone()])?
+                    };
                     result.insert(key, mapped_val);
                 }
 
@@ -1244,17 +1342,23 @@ impl ZendVM {
                     }
                 } else {
                     // With callback
-                    let func_name = match &args[1].value {
-                        ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new(
-                            "array_filter() expects parameter 2 to be a valid callback".to_string(),
-                            lineno
-                        )),
+                    let callback = args[1].clone();
+                    let is_closure = matches!(&callback.value, ZvalValue::Closure(_));
+                    let func_name = if !is_closure {
+                        match &callback.value {
+                            ZvalValue::String(s) => Some(s.borrow().val.clone()),
+                            _ => return Err(RuntimeError::new(
+                                "array_filter() expects parameter 2 to be a valid callback".to_string(),
+                                lineno
+                            )),
+                        }
+                    } else {
+                        None
                     };
 
-                    if !self.functions.contains_key(func_name.as_str()) {
+                    if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
                         return Err(RuntimeError::new(
-                            format!("array_filter(): callback function '{}' not found", func_name),
+                            format!("array_filter(): callback function '{}' not found", func_name.as_ref().unwrap()),
                             lineno
                         ));
                     }
@@ -1273,7 +1377,11 @@ impl ZendVM {
                     };
 
                     for (key, val) in values {
-                        let filter_result = self.call_user_function(&func_name, vec![val.clone()])?;
+                        let filter_result = if is_closure {
+                            self.call_closure_zval(&callback, vec![val.clone()], lineno)?
+                        } else {
+                            self.call_user_function(func_name.as_ref().unwrap(), vec![val.clone()])?
+                        };
                         if filter_result.to_bool() {
                             result.insert(key, val);
                         }
@@ -1304,17 +1412,23 @@ impl ZendVM {
                     )),
                 };
 
-                let func_name = match &args[1].value {
-                    ZvalValue::String(s) => s.borrow().val.clone(),
-                    _ => return Err(RuntimeError::new(
-                        "array_reduce() expects parameter 2 to be a valid callback".to_string(),
-                        lineno
-                    )),
+                let callback = args[1].clone();
+                let is_closure = matches!(&callback.value, ZvalValue::Closure(_));
+                let func_name = if !is_closure {
+                    match &callback.value {
+                        ZvalValue::String(s) => Some(s.borrow().val.clone()),
+                        _ => return Err(RuntimeError::new(
+                            "array_reduce() expects parameter 2 to be a valid callback".to_string(),
+                            lineno
+                        )),
+                    }
+                } else {
+                    None
                 };
 
-                if !self.functions.contains_key(func_name.as_str()) {
+                if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
                     return Err(RuntimeError::new(
-                        format!("array_reduce(): callback function '{}' not found", func_name),
+                        format!("array_reduce(): callback function '{}' not found", func_name.as_ref().unwrap()),
                         lineno
                     ));
                 }
@@ -1339,10 +1453,14 @@ impl ZendVM {
                 };
 
                 for val in values {
-                    accumulator = self.call_user_function(
-                        &func_name,
-                        vec![accumulator, val]
-                    )?;
+                    accumulator = if is_closure {
+                        self.call_closure_zval(&callback, vec![accumulator, val], lineno)?
+                    } else {
+                        self.call_user_function(
+                            func_name.as_ref().unwrap(),
+                            vec![accumulator, val]
+                        )?
+                    };
                 }
 
                 Ok(Some(accumulator))

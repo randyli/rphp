@@ -38,6 +38,9 @@ This is an early-stage implementation that demonstrates the core architecture of
 ### Functions
 - ✅ **User-defined functions**: Declaration, parameters, return values
 - ✅ **Function calls**: With argument passing
+- ✅ **Anonymous functions/Closures**: `function($x) use ($y) { ... }`
+- ✅ **Arrow functions**: `fn($x) => $x * 2` (PHP 7.4+)
+- ✅ **Variable capture**: `use()` clause with value semantics, auto-capture in arrow functions
 - ✅ **Built-in functions**:
   - Array: `count`, `array_push`, `array_pop`, `in_array`, `array_merge`, `array_keys`, `array_values`, `array_sum`, `array_reverse`, `array_map`, `array_filter`, `array_reduce`
   - String: `strlen`, `substr`, `str_replace`, `strtoupper`, `strtolower`, `trim`, `explode`, `implode`
@@ -131,7 +134,7 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **50/50 passing** (100%)
+Current test status: **55/55 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
@@ -154,12 +157,19 @@ Current test status: **50/50 passing** (100%)
   - Property types
   - Nullable types
   - Union types
-- **Abstract classes and interfaces (NEW)**
+- **Abstract classes and interfaces**
   - Abstract class declarations
   - Abstract method declarations
   - Interface definitions
   - Class implements interface
   - Runtime checks for abstract class instantiation
+- **Closures and anonymous functions (NEW)**
+  - Traditional anonymous functions with `function() {}`
+  - Arrow functions with `fn() =>`
+  - Variable capture with `use()` clause
+  - Auto-capture in arrow functions
+  - Closures as callbacks to built-in functions
+  - Higher-order functions (functions returning closures)
 - Built-in functions (21 functions across arrays, strings, math)
 
 See `tests/README.md` for detailed test documentation.

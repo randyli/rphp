@@ -102,3 +102,14 @@
 48_type_mixed_void.php:test42
 49_type_array_object.php:5
 50_abstract_interface.php:78.5 Drawing a red circle red
+
+# =============================================================================
+# Closures & Anonymous Functions (Tests 51-55)
+# =============================================================================
+# Anonymous functions, arrow functions, use() capture, and higher-order functions
+
+51_closure_basic.php:10Hello World
+52_closure_use.php:Hello WorldHello World
+53_closure_arrow.php:101230
+54_closure_callback.php:30215
+55_closure_nested.php:1514105

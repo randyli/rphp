@@ -18,6 +18,7 @@ pub struct Compiler {
     constants: Vec<Zval>,
     functions: Vec<FunctionEntry>,
     classes: Vec<ClassEntry>,
+    closures: Vec<opcode::ClosureData>,  // Compiled closures
     temp_counter: u32,
     current_line: u32,
     loop_stack: Vec<LoopContext>,  // Loop stack for nested loop support
@@ -30,6 +31,7 @@ impl Compiler {
             constants: Vec::new(),
             functions: Vec::new(),
             classes: Vec::new(),
+            closures: Vec::new(),
             temp_counter: 0,
             current_line: 1,
             loop_stack: Vec::new(),
@@ -46,6 +48,7 @@ impl Compiler {
             constants: self.constants.clone(),
             functions: self.functions.clone(),
             classes: self.classes.clone(),
+            closures: self.closures.clone(),
         })
     }
 
@@ -505,6 +508,9 @@ impl Compiler {
         // If function has no explicit return, add a return null
         func_compiler.emit(Instruction::new(Opcode::Return));
 
+        // Transfer closures from function compiler to parent compiler
+        self.closures.append(&mut func_compiler.closures);
+
         let func_entry = FunctionEntry {
             name: name.to_string(),
             params: params.iter().map(|p| p.name.clone()).collect(),
@@ -567,6 +573,9 @@ impl Compiler {
 
             // Add implicit return if no explicit return
             method_compiler.emit(Instruction::new(Opcode::Return));
+
+            // Transfer closures from method compiler to parent compiler
+            self.closures.append(&mut method_compiler.closures);
 
             compiled_methods.push(ClassMethod {
                 name: method.name.clone(),
@@ -996,6 +1005,62 @@ impl Compiler {
 
                 Ok(result_tmp)
             }
+            ExprKind::Closure { params, return_type: _, use_vars, body } => {
+                // Compile closure body with independent compiler
+                let mut closure_compiler = Compiler::new();
+                for stmt in body {
+                    closure_compiler.compile_statement(stmt)?;
+                }
+                closure_compiler.emit(Instruction::new(Opcode::Return));
+
+                let closure_idx = self.closures.len();
+                self.closures.push(opcode::ClosureData {
+                    params: params.iter().map(|p| p.name.clone()).collect(),
+                    instructions: closure_compiler.instructions,
+                    constants: closure_compiler.constants,
+                    use_vars: use_vars.clone(),
+                });
+
+                let tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::CreateClosure)
+                        .with_operand1(Operand::Const(closure_idx as usize))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
+            ExprKind::ArrowFunction { params, return_type: _, expr } => {
+                let mut closure_compiler = Compiler::new();
+                let expr_tmp = closure_compiler.compile_expr(expr)?;
+                // Return the expression result
+                closure_compiler.emit(
+                    Instruction::new(Opcode::Return)
+                        .with_operand1(Operand::Tmp(expr_tmp)),
+                );
+
+                // Arrow functions auto-capture: collect all Variable references in the expr
+                let mut use_vars = Vec::new();
+                collect_variables(expr, &mut use_vars);
+                // Remove parameters from use_vars (they are not captures)
+                let param_names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                use_vars.retain(|v| !param_names.contains(v));
+
+                let closure_idx = self.closures.len();
+                self.closures.push(opcode::ClosureData {
+                    params: param_names,
+                    instructions: closure_compiler.instructions,
+                    constants: closure_compiler.constants,
+                    use_vars,
+                });
+
+                let tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::CreateClosure)
+                        .with_operand1(Operand::Const(closure_idx as usize))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
         }
     }
 
@@ -1025,5 +1090,154 @@ impl Compiler {
     fn add_constant(&mut self, value: Zval) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
+    }
+}
+
+/// Recursively collect all variable names referenced in an expression
+fn collect_variables(expr: &Expr, vars: &mut Vec<String>) {
+    match &expr.kind {
+        ExprKind::Variable(name) => {
+            if !vars.contains(name) {
+                vars.push(name.clone());
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            collect_variables(left, vars);
+            collect_variables(right, vars);
+        }
+        ExprKind::Call { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Assign { target, value } => {
+            collect_variables(target, vars);
+            collect_variables(value, vars);
+        }
+        ExprKind::Unary { operand, .. } => {
+            collect_variables(operand, vars);
+        }
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            collect_variables(condition, vars);
+            collect_variables(then_expr, vars);
+            collect_variables(else_expr, vars);
+        }
+        ExprKind::ArrayLiteral { elements } => {
+            for element in elements {
+                match element {
+                    ArrayElement::Value(v) => collect_variables(v, vars),
+                    ArrayElement::KeyValue { key, value } => {
+                        collect_variables(key, vars);
+                        collect_variables(value, vars);
+                    }
+                }
+            }
+        }
+        ExprKind::ArrayAccess { array, index } => {
+            collect_variables(array, vars);
+            collect_variables(index, vars);
+        }
+        ExprKind::PropertyAccess { object, .. } => {
+            collect_variables(object, vars);
+        }
+        ExprKind::MethodCall { object, args, .. } => {
+            collect_variables(object, vars);
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::StaticPropertyAccess { .. } => {
+            // Static properties don't reference local variables
+        }
+        ExprKind::StaticMethodCall { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::New { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Closure { body, .. } => {
+            // Don't recurse into nested closures - they have their own scope
+            // Only collect from use_vars which are already captured
+            for stmt in body {
+                collect_variables_from_statement(stmt, vars);
+            }
+        }
+        ExprKind::ArrowFunction { expr, .. } => {
+            // Recurse into arrow function expressions
+            collect_variables(expr, vars);
+        }
+        _ => {} // Literals and other expressions don't reference variables
+    }
+}
+
+/// Helper to collect variables from statements (used for closure bodies)
+fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
+    match &stmt.kind {
+        StatementKind::Expression(expr) => collect_variables(expr, vars),
+        StatementKind::Echo(exprs) => {
+            for expr in exprs {
+                collect_variables(expr, vars);
+            }
+        }
+        StatementKind::If { condition, then_block, elseif_blocks, else_block } => {
+            collect_variables(condition, vars);
+            for s in then_block {
+                collect_variables_from_statement(s, vars);
+            }
+            for (cond, block) in elseif_blocks {
+                collect_variables(cond, vars);
+                for s in block {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(block) = else_block {
+                for s in block {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::While { condition, body } => {
+            collect_variables(condition, vars);
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::For { init, condition, increment, body } => {
+            if let Some(i) = init {
+                collect_variables(i, vars);
+            }
+            if let Some(c) = condition {
+                collect_variables(c, vars);
+            }
+            if let Some(inc) = increment {
+                collect_variables(inc, vars);
+            }
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Foreach { array, body, .. } => {
+            collect_variables(array, vars);
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Return(Some(expr)) => {
+            collect_variables(expr, vars);
+        }
+        StatementKind::Function { body, .. } => {
+            // Don't recurse into nested functions - they have their own scope
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Class { .. } => {
+            // Don't recurse into class definitions
+        }
+        _ => {}
     }
 }
