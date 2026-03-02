@@ -530,6 +530,14 @@ impl ZendVM {
 
                     // Find class definition
                     if let Some(class_entry) = self.classes.get(&class_name).cloned() {
+                        // Check if class is abstract
+                        if class_entry.is_abstract {
+                            return Err(RuntimeError::new(
+                                format!("Cannot instantiate abstract class '{}'", class_name),
+                                inst.lineno
+                            ));
+                        }
+
                         // Create new object
                         let obj = Zval::new_object(class_name.clone());
 
@@ -878,6 +886,7 @@ impl ZendVM {
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func.instructions;
+        new_frame.constants = func.constants;  // Set function's constants
 
         // Bind parameters
         for (i, param_name) in func.params.iter().enumerate() {

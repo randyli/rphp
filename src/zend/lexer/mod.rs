@@ -172,7 +172,8 @@ impl Lexer {
                     self.advance();
                     TokenType::Or
                 } else {
-                    return Err(LexerError::UnexpectedChar('|'));
+                    // Single pipe for union types: int|string
+                    TokenType::Pipe
                 }
             }
             '.' => {
@@ -389,6 +390,18 @@ impl Lexer {
             "protected" => TokenType::Protected,
             "static" => TokenType::Static,
             "self" => TokenType::Self_,
+            "abstract" => TokenType::Abstract,
+            "interface" => TokenType::Interface,
+            "implements" => TokenType::Implements,
+            // Type keywords
+            "int" => TokenType::Int,
+            "float" => TokenType::Float,
+            "string" => TokenType::String_,
+            "bool" => TokenType::Bool,
+            "array" => TokenType::Array_,
+            "object" => TokenType::Object,
+            "void" => TokenType::Void,
+            "mixed" => TokenType::Mixed,
             _ => TokenType::Identifier(ident),
         };
 

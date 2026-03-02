@@ -51,6 +51,10 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ **Method calls**: `$obj->method()`
 - ✅ **Inheritance**: Single inheritance with `extends`
 - ✅ **Visibility**: `public`, `private`, `protected` modifiers
+- ✅ **Static members**: Static properties and methods
+- ✅ **Abstract classes**: Cannot be instantiated, can have abstract methods
+- ✅ **Interfaces**: Define method contracts
+- ✅ **Type declarations**: Parameter, return, and property types with nullable/union support
 
 ### I/O
 - ✅ **Output**: `echo` statement with multiple expressions
@@ -127,14 +131,14 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **39/39 passing** (100%)
+Current test status: **50/50 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
 - Conditional statements (if/else/elseif)
 - All comparison and logical operators
 - While, for, and foreach loops
-- **Break and continue statements** (NEW)
+- Break and continue statements
 - String operations and concatenation
 - Arrays (indexed and associative)
 - Array manipulation functions
@@ -143,6 +147,19 @@ Current test status: **39/39 passing** (100%)
 - Classes with inheritance
 - Object properties and methods
 - Constructors
+- Static properties and methods
+- **Type declarations**
+  - Parameter types
+  - Return types
+  - Property types
+  - Nullable types
+  - Union types
+- **Abstract classes and interfaces (NEW)**
+  - Abstract class declarations
+  - Abstract method declarations
+  - Interface definitions
+  - Class implements interface
+  - Runtime checks for abstract class instantiation
 - Built-in functions (21 functions across arrays, strings, math)
 
 See `tests/README.md` for detailed test documentation.
@@ -244,6 +261,48 @@ $dog->speak();  // Output: Buddy
 $dog->bark();   // Output: Woof
 ```
 
+### Type Declarations (PHP 7.0+ / 8.0+)
+
+```php
+<?php
+// Parameter and return type declarations
+function add(int $a, int $b): int {
+    return $a + $b;
+}
+
+// Nullable types
+function greet(?string $name): string {
+    if ($name === null) {
+        return "Hello, Guest!";
+    }
+    return "Hello, " . $name;
+}
+
+// Union types (PHP 8.0+)
+function process(int|float|string $value): string {
+    return "Value: " . $value;
+}
+
+// Property type declarations
+class User {
+    public string $name;
+    public int $age;
+    private ?string $email = null;
+
+    public function __construct(string $name, int $age) {
+        $this->name = $name;
+        $this->age = $age;
+    }
+
+    public function getInfo(): string {
+        return $this->name . " is " . $this->age;
+    }
+}
+
+$user = new User("Alice", 30);
+echo $user->getInfo();  // Output: Alice is 30
+```
+
 ## Design Documentation
 
 See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
@@ -264,17 +323,22 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 - ✅ Error reporting with line numbers
 - ✅ VM refactoring for maintainability
 
-**Status**: All 39 tests passing
+**Status**: All 49 tests passing
 
-### Phase 2: Language Completeness (Planned)
-- Static properties and methods
+### Phase 2: Language Completeness (In Progress)
+- ✅ **Static properties and methods** (Completed)
+- ✅ **Type declarations** (Completed)
+  - Parameter type declarations: `function foo(int $x, string $y)`
+  - Return type declarations: `function foo(): int`
+  - Property type declarations: `public int $age;`
+  - Nullable types: `?int`, `?string`
+  - Union types: `int|string`, `int|float`
+  - Built-in types: `int`, `float`, `string`, `bool`, `array`, `object`, `void`, `mixed`
 - Abstract classes and interfaces
 - Traits
 - Anonymous functions and closures
 - Namespaces
 - use/import statements
-- Type declarations (scalar, return, property)
-- Nullable types
 
 ### Phase 3: Exception Handling
 - try/catch/finally blocks

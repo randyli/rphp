@@ -174,6 +174,8 @@ pub struct ClassMethod {
 pub struct ClassEntry {
     pub name: String,
     pub parent: Option<String>,  // Parent class name
+    pub interfaces: Vec<String>, // Implemented interfaces
+    pub is_abstract: bool,       // Whether this is an abstract class
     pub properties: Vec<ClassProperty>,
     pub methods: Vec<ClassMethod>,
 }

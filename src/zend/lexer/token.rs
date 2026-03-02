@@ -31,6 +31,20 @@ pub enum TokenType {
     Protected,
     Static,
     Self_,
+    Abstract,     // abstract keyword
+    Interface,    // interface keyword
+    Implements,   // implements keyword
+
+    // Type keywords
+    Int,
+    Float,
+    String_,  // String is a token variant name, use String_ for the keyword
+    Bool,
+    Array_,   // Array is a common type name, use Array_ to avoid confusion
+    Object,
+    Void,
+    Mixed,
+    Pipe,     // | for union types
 
     // Operators
     Plus,            // +

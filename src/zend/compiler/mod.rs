@@ -83,7 +83,9 @@ impl Compiler {
             } => {
                 self.compile_for(init, condition, increment, body)?;
             }
-            StatementKind::Function { name, params, body } => {
+            StatementKind::Function { name, params, return_type: _, body } => {
+                // For now, we store type information in AST but don't use it during compilation
+                // Runtime type checking will be implemented in the VM
                 self.compile_function(name, params, body)?;
             }
             StatementKind::Return(value) => {
@@ -99,8 +101,11 @@ impl Compiler {
             StatementKind::Foreach { array, key, value, body } => {
                 self.compile_foreach(array, key.as_deref(), value, body)?;
             }
-            StatementKind::Class { name, parent, properties, methods } => {
-                self.compile_class(name, parent.as_deref(), properties, methods)?;
+            StatementKind::Class { name, parent, interfaces, is_abstract, properties, methods } => {
+                self.compile_class(name, parent.as_deref(), interfaces, *is_abstract, properties, methods)?;
+            }
+            StatementKind::Interface { name, extends, methods } => {
+                self.compile_interface(name, extends, methods)?;
             }
             StatementKind::Break => {
                 if self.loop_stack.is_empty() {
@@ -515,6 +520,8 @@ impl Compiler {
         &mut self,
         name: &str,
         parent: Option<&str>,
+        interfaces: &[String],
+        is_abstract: bool,
         properties: &[Property],
         methods: &[Method],
     ) -> Result<(), CompileError> {
@@ -547,6 +554,11 @@ impl Compiler {
 
         // Compile methods
         for method in methods {
+            // Skip abstract methods (they have no body)
+            if method.is_abstract {
+                continue;
+            }
+
             let mut method_compiler = Compiler::new();
 
             for stmt in &method.body {
@@ -569,8 +581,31 @@ impl Compiler {
         let class_entry = ClassEntry {
             name: name.to_string(),
             parent: parent.map(|p| p.to_string()),
+            interfaces: interfaces.to_vec(),
+            is_abstract,
             properties: compiled_properties,
             methods: compiled_methods,
+        };
+
+        self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_interface(
+        &mut self,
+        name: &str,
+        extends: &[String],
+        _methods: &[InterfaceMethod],
+    ) -> Result<(), CompileError> {
+        // Interfaces are compiled as abstract classes with all methods abstract
+        // For now, we store interface information in the class table
+        let class_entry = ClassEntry {
+            name: name.to_string(),
+            parent: None,
+            interfaces: extends.to_vec(), // Store parent interfaces in interfaces field
+            is_abstract: true,
+            properties: Vec::new(),
+            methods: Vec::new(), // Interface methods have no implementation
         };
 
         self.classes.push(class_entry);

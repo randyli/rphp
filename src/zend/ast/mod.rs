@@ -34,6 +34,7 @@ pub enum StatementKind {
     Function {
         name: String,
         params: Vec<Parameter>,
+        return_type: Option<TypeDeclaration>,
         body: Vec<Statement>,
     },
     Return(Option<Expr>),
@@ -42,8 +43,15 @@ pub enum StatementKind {
     Class {
         name: String,
         parent: Option<String>,  // Parent class name
+        interfaces: Vec<String>, // Implemented interfaces
+        is_abstract: bool,       // Whether this is an abstract class
         properties: Vec<Property>,
         methods: Vec<Method>,
+    },
+    Interface {
+        name: String,
+        extends: Vec<String>,    // Parent interfaces
+        methods: Vec<InterfaceMethod>,
     },
 }
 
@@ -61,6 +69,7 @@ pub struct Property {
     pub visibility: Visibility,
     pub is_static: bool,
     pub name: String,
+    pub type_decl: Option<TypeDeclaration>,
     pub default_value: Option<Expr>,
 }
 
@@ -69,9 +78,19 @@ pub struct Property {
 pub struct Method {
     pub visibility: Visibility,
     pub is_static: bool,
+    pub is_abstract: bool,       // Whether this is an abstract method
     pub name: String,
     pub params: Vec<Parameter>,
-    pub body: Vec<Statement>,
+    pub return_type: Option<TypeDeclaration>,
+    pub body: Vec<Statement>,    // Empty for abstract methods
+}
+
+/// Interface method (always abstract, always public)
+#[derive(Debug, Clone)]
+pub struct InterfaceMethod {
+    pub name: String,
+    pub params: Vec<Parameter>,
+    pub return_type: Option<TypeDeclaration>,
 }
 
 /// Visibility modifier
@@ -82,10 +101,32 @@ pub enum Visibility {
     Protected,
 }
 
+/// Type declaration
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeDeclaration {
+    /// Scalar types
+    Int,
+    Float,
+    String,
+    Bool,
+    /// Special types
+    Array,
+    Object,
+    Void,
+    Mixed,
+    /// Nullable type: ?int, ?string, etc.
+    Nullable(Box<TypeDeclaration>),
+    /// Union type: int|string, int|float, etc. (PHP 8.0+)
+    Union(Vec<TypeDeclaration>),
+    /// Class type: ClassName
+    Class(String),
+}
+
 /// Function parameter
 #[derive(Debug, Clone)]
 pub struct Parameter {
     pub name: String,
+    pub type_decl: Option<TypeDeclaration>,
     pub default_value: Option<Expr>,
 }
 

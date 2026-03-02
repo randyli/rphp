@@ -95,3 +95,10 @@
 41_static_property.php:10
 42_static_self.php:5
 43_static_math.php:14
+44_type_declaration_basic.php:15HelloWorld1
+45_type_declaration_class.php:Alice is 3030
+46_type_nullable.php:42test
+47_type_union.php:Number: 42Number: 3.14
+48_type_mixed_void.php:test42
+49_type_array_object.php:5
+50_abstract_interface.php:78.5 Drawing a red circle red
