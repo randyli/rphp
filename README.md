@@ -59,6 +59,14 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ **Interfaces**: Define method contracts
 - ✅ **Type declarations**: Parameter, return, and property types with nullable/union support
 
+### Exception Handling
+- ✅ **try/catch/finally**: Full exception handling blocks
+- ✅ **throw**: Throw exception objects
+- ✅ **Exception class**: Built-in Exception with getMessage()/getCode()
+- ✅ **Custom exceptions**: User-defined exception classes extending Exception
+- ✅ **Multi-catch**: `catch (TypeError | ValueError $e)`
+- ✅ **Stack unwinding**: Exceptions propagate across function calls
+
 ### I/O
 - ✅ **Output**: `echo` statement with multiple expressions
 
@@ -134,7 +142,7 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **55/55 passing** (100%)
+Current test status: **60/60 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
@@ -170,6 +178,13 @@ Current test status: **55/55 passing** (100%)
   - Auto-capture in arrow functions
   - Closures as callbacks to built-in functions
   - Higher-order functions (functions returning closures)
+- **Exception handling**
+  - try/catch/finally blocks
+  - throw statements
+  - Built-in Exception class
+  - Custom exception classes with inheritance
+  - Multi-catch with | operator
+  - Stack unwinding across function calls
 - Built-in functions (21 functions across arrays, strings, math)
 
 See `tests/README.md` for detailed test documentation.
@@ -344,16 +359,18 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
   - Nullable types: `?int`, `?string`
   - Union types: `int|string`, `int|float`
   - Built-in types: `int`, `float`, `string`, `bool`, `array`, `object`, `void`, `mixed`
-- Abstract classes and interfaces
+- ✅ **Abstract classes and interfaces** (Completed)
+- ✅ **Anonymous functions and closures** (Completed)
 - Traits
-- Anonymous functions and closures
 - Namespaces
 - use/import statements
 
-### Phase 3: Exception Handling
-- try/catch/finally blocks
-- throw statements
-- Exception class hierarchy
+### Phase 3: Exception Handling ✅ (Completed)
+- ✅ try/catch/finally blocks
+- ✅ throw statements
+- ✅ Exception class hierarchy (built-in Exception + custom subclasses)
+- ✅ Multi-catch support
+- ✅ Stack unwinding across function/method calls
 - Error to exception conversion
 
 ### Phase 4: PHP 8.x Modern Features

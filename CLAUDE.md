@@ -81,6 +81,7 @@ The interpreter follows a four-stage pipeline where each stage transforms data f
 - **Jump target patching**: Forward references resolved after compilation
 - **Constant pools**: Each function/method has its own constant pool
 - **Function compilation**: Each function/method compiled with independent Compiler instance
+- **Exception table**: Each scope has an exception table mapping try block PC ranges to catch/finally handlers
 - Critical: Constant pool switching happens during method/function calls
 
 #### Virtual Machine (`src/zend/vm/`)
@@ -106,7 +107,7 @@ Key VM files:
 ### Important Implementation Details
 
 #### Opcodes (`src/zend/compiler/opcode.rs`)
-The VM uses 35+ opcodes including:
+The VM uses 40+ opcodes including:
 - Literals: `ConstLong`, `ConstDouble`, `ConstString`, `ConstBool`, `ConstNull`
 - Variables: `LoadVar`, `StoreVar`
 - Arithmetic: `Add`, `Sub`, `Mul`, `Div`, `Mod`
@@ -115,6 +116,7 @@ The VM uses 35+ opcodes including:
 - Functions: `InitFcall`, `SendVal`, `DoFcall`, `Return`
 - Arrays: `InitArray`, `AddArrayElement`, `AddArrayKeyValue`, `ArrayFetch`, `ArrayStore`
 - Objects: `NewObject`, `InitProperty`, `FetchProperty`, `StoreProperty`, `InitMethod`, `DoMethodCall`
+- Exception handling: `Throw`, `EnterCatch`, `EnterFinally`, `LeaveFinally`
 
 #### Foreach Implementation
 - Compiles to while-loop-style iteration using internal index variable (`__foreach_idx_N`)
@@ -145,6 +147,8 @@ Each method has its own constant pool (like functions). The VM **must** switch c
 - Inheritance: single inheritance with `extends`
 - Visibility: public, private, protected modifiers
 - Constructors: `__construct` method
+- Closures: anonymous functions, arrow functions, use() capture
+- Exception handling: try/catch/finally, throw, built-in Exception class, custom exceptions, multi-catch
 - 21 built-in functions (arrays, strings, math)
 - Comments: `//`, `#`, `/* */`
 
@@ -156,6 +160,7 @@ Each method has its own constant pool (like functions). The VM **must** switch c
 5. No include/require
 6. No superglobals ($_GET, $_POST, etc.)
 7. Foreach optimized for numeric arrays (associative iteration works but uses numeric indices)
+8. No error-to-exception conversion (set_error_handler, etc.)
 
 ## Development Guidelines
 
