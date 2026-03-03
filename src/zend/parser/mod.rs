@@ -61,6 +61,8 @@ impl Parser {
                     column,
                 })
             }
+            TokenType::Try => self.parse_try_catch_statement(),
+            TokenType::Throw => self.parse_throw_statement(),
             _ => self.parse_expression_statement(),
         }
     }
@@ -531,6 +533,21 @@ impl Parser {
         self.consume(&TokenType::Semicolon, "Expected ';' after return statement")?;
         Ok(Statement {
             kind: StatementKind::Return(value),
+            line,
+            column,
+        })
+    }
+
+    fn parse_throw_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'throw'
+
+        let expr = self.parse_expression()?;
+        self.consume(&TokenType::Semicolon, "Expected ';' after throw expression")?;
+
+        Ok(Statement {
+            kind: StatementKind::Throw(expr),
             line,
             column,
         })
@@ -1763,6 +1780,115 @@ impl Parser {
                 name,
                 extends,
                 methods,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_try_catch_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'try'
+
+        // Parse try block
+        self.consume(&TokenType::OpenBrace, "Expected '{' after 'try'")?;
+        let mut try_block = Vec::new();
+        while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
+            try_block.push(self.parse_statement()?);
+        }
+        self.consume(&TokenType::CloseBrace, "Expected '}' after try block")?;
+
+        // Parse catch clauses
+        let mut catches = Vec::new();
+        while self.check(&TokenType::Catch) {
+            self.advance(); // consume 'catch'
+            self.consume(&TokenType::OpenParen, "Expected '(' after 'catch'")?;
+
+            // Parse exception type(s): catch (Exception | RuntimeException $e)
+            let mut types = Vec::new();
+            // First type name
+            if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+                types.push(name.clone());
+                self.advance();
+            } else {
+                return Err(ParseError::UnexpectedToken {
+                    expected: "exception class name".to_string(),
+                    found: format!("{:?}", self.current_token().token_type),
+                    line: self.current_token().line,
+                    column: self.current_token().column,
+                });
+            }
+
+            // Additional types with | separator
+            while self.check(&TokenType::Pipe) {
+                self.advance(); // consume '|'
+                if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+                    types.push(name.clone());
+                    self.advance();
+                } else {
+                    return Err(ParseError::UnexpectedToken {
+                        expected: "exception class name".to_string(),
+                        found: format!("{:?}", self.current_token().token_type),
+                        line: self.current_token().line,
+                        column: self.current_token().column,
+                    });
+                }
+            }
+
+            // Parse variable name: $e
+            let variable = if let TokenType::Variable(name) = &self.current_token().token_type.clone() {
+                let v = name.clone();
+                self.advance();
+                v
+            } else {
+                return Err(ParseError::UnexpectedToken {
+                    expected: "variable".to_string(),
+                    found: format!("{:?}", self.current_token().token_type),
+                    line: self.current_token().line,
+                    column: self.current_token().column,
+                });
+            };
+
+            self.consume(&TokenType::CloseParen, "Expected ')' after catch declaration")?;
+
+            // Parse catch body
+            self.consume(&TokenType::OpenBrace, "Expected '{' after catch declaration")?;
+            let mut body = Vec::new();
+            while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
+                body.push(self.parse_statement()?);
+            }
+            self.consume(&TokenType::CloseBrace, "Expected '}' after catch block")?;
+
+            catches.push(CatchClause { types, variable, body });
+        }
+
+        // Parse optional finally block
+        let finally_block = if self.check(&TokenType::Finally) {
+            self.advance(); // consume 'finally'
+            self.consume(&TokenType::OpenBrace, "Expected '{' after 'finally'")?;
+            let mut block = Vec::new();
+            while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
+                block.push(self.parse_statement()?);
+            }
+            self.consume(&TokenType::CloseBrace, "Expected '}' after finally block")?;
+            Some(block)
+        } else {
+            None
+        };
+
+        // Validate: must have at least one catch or a finally
+        if catches.is_empty() && finally_block.is_none() {
+            return Err(ParseError::InvalidSyntax(
+                "try must have at least one catch or finally block".to_string(),
+            ));
+        }
+
+        Ok(Statement {
+            kind: StatementKind::TryCatch {
+                try_block,
+                catches,
+                finally_block,
             },
             line,
             column,

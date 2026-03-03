@@ -1,6 +1,6 @@
 pub mod opcode;
 
-pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
+pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, ExceptionTableEntry, CatchTableEntry};
 
 use crate::error::CompileError;
 use crate::zend::ast::*;
@@ -19,6 +19,7 @@ pub struct Compiler {
     functions: Vec<FunctionEntry>,
     classes: Vec<ClassEntry>,
     closures: Vec<opcode::ClosureData>,  // Compiled closures
+    exception_table: Vec<opcode::ExceptionTableEntry>,
     temp_counter: u32,
     current_line: u32,
     loop_stack: Vec<LoopContext>,  // Loop stack for nested loop support
@@ -32,6 +33,7 @@ impl Compiler {
             functions: Vec::new(),
             classes: Vec::new(),
             closures: Vec::new(),
+            exception_table: Vec::new(),
             temp_counter: 0,
             current_line: 1,
             loop_stack: Vec::new(),
@@ -49,6 +51,7 @@ impl Compiler {
             functions: self.functions.clone(),
             classes: self.classes.clone(),
             closures: self.closures.clone(),
+            exception_table: self.exception_table.clone(),
         })
     }
 
@@ -139,6 +142,16 @@ impl Compiler {
                 if let Some(loop_ctx) = self.loop_stack.last_mut() {
                     loop_ctx.continue_positions.push(continue_pos);
                 }
+            }
+            StatementKind::TryCatch { try_block, catches, finally_block } => {
+                self.compile_try_catch(try_block, catches, finally_block)?;
+            }
+            StatementKind::Throw(expr) => {
+                let tmp = self.compile_expr(expr)?;
+                self.emit(
+                    Instruction::new(Opcode::Throw)
+                        .with_operand1(Operand::Tmp(tmp)),
+                );
             }
         }
         Ok(())
@@ -516,6 +529,7 @@ impl Compiler {
             params: params.iter().map(|p| p.name.clone()).collect(),
             instructions: func_compiler.instructions,
             constants: func_compiler.constants,
+            exception_table: func_compiler.exception_table,
         };
 
         self.functions.push(func_entry);
@@ -584,6 +598,7 @@ impl Compiler {
                 params: method.params.iter().map(|p| p.name.clone()).collect(),
                 instructions: method_compiler.instructions,
                 constants: method_compiler.constants,
+                exception_table: method_compiler.exception_table,
             });
         }
 
@@ -618,6 +633,96 @@ impl Compiler {
         };
 
         self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_try_catch(
+        &mut self,
+        try_block: &[Statement],
+        catches: &[crate::zend::ast::CatchClause],
+        finally_block: &Option<Vec<Statement>>,
+    ) -> Result<(), CompileError> {
+        let try_start = self.instructions.len();
+
+        // Compile try block
+        for stmt in try_block {
+            self.compile_statement(stmt)?;
+        }
+
+        // Emit jump to skip catch/finally on normal path
+        let jmp_after_try = self.instructions.len();
+        self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0))); // placeholder
+
+        let try_end = self.instructions.len();
+
+        // Compile catch blocks
+        let mut catch_entries = Vec::new();
+        let mut jmp_to_end_positions = vec![jmp_after_try]; // All jumps that need patching to end
+
+        for catch_clause in catches {
+            let catch_start = self.instructions.len();
+
+            // EnterCatch: stores exception into the catch variable
+            self.emit(
+                Instruction::new(Opcode::EnterCatch)
+                    .with_operand1(Operand::Var(catch_clause.variable.clone())),
+            );
+
+            // Compile catch body
+            for stmt in &catch_clause.body {
+                self.compile_statement(stmt)?;
+            }
+
+            // Jump to end (past finally if exists)
+            let jmp_pos = self.instructions.len();
+            self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0))); // placeholder
+            jmp_to_end_positions.push(jmp_pos);
+
+            catch_entries.push(opcode::CatchTableEntry {
+                class_names: catch_clause.types.clone(),
+                catch_start,
+                variable: catch_clause.variable.clone(),
+            });
+        }
+
+        // Compile finally block if present
+        let finally_start;
+        let finally_end;
+
+        if let Some(finally_stmts) = finally_block {
+            finally_start = Some(self.instructions.len());
+            self.emit(Instruction::new(Opcode::EnterFinally));
+
+            for stmt in finally_stmts {
+                self.compile_statement(stmt)?;
+            }
+
+            self.emit(Instruction::new(Opcode::LeaveFinally));
+            finally_end = Some(self.instructions.len());
+        } else {
+            finally_start = None;
+            finally_end = None;
+        }
+
+        // Patch all jumps to end
+        let end_pos = self.instructions.len();
+        for jmp_pos in jmp_to_end_positions {
+            // If there's a finally block, jump to finally first; otherwise jump to end
+            let target = finally_start.unwrap_or(end_pos);
+            if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_pos].operand1 {
+                self.instructions[jmp_pos].operand1 = Some(Operand::JumpTarget(target));
+            }
+        }
+
+        // Add exception table entry
+        self.exception_table.push(opcode::ExceptionTableEntry {
+            try_start,
+            try_end,
+            catch_entries,
+            finally_start,
+            finally_end,
+        });
+
         Ok(())
     }
 
@@ -1237,6 +1342,24 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         }
         StatementKind::Class { .. } => {
             // Don't recurse into class definitions
+        }
+        StatementKind::TryCatch { try_block, catches, finally_block } => {
+            for s in try_block {
+                collect_variables_from_statement(s, vars);
+            }
+            for catch_clause in catches {
+                for s in &catch_clause.body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(finally_stmts) = finally_block {
+                for s in finally_stmts {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::Throw(expr) => {
+            collect_variables(expr, vars);
         }
         _ => {}
     }

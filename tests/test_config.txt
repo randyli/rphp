@@ -113,3 +113,14 @@
 53_closure_arrow.php:101230
 54_closure_callback.php:30215
 55_closure_nested.php:1514105
+
+# =============================================================================
+# Exception Handling (Tests 56-60)
+# =============================================================================
+# Try/catch/finally, throw, exception hierarchy, and stack unwinding
+
+56_try_catch_basic.php:beforesomething went wrongafter
+57_try_catch_finally.php:caughtfinally1okfinally2
+58_exception_hierarchy.php:custom errorspecific
+59_exception_multicatch.php:TypeErrorvalue error
+60_exception_rethrow.php:deep errorrethrown

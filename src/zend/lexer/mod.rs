@@ -393,6 +393,10 @@ impl Lexer {
             "abstract" => TokenType::Abstract,
             "interface" => TokenType::Interface,
             "implements" => TokenType::Implements,
+            "try" => TokenType::Try,
+            "catch" => TokenType::Catch,
+            "finally" => TokenType::Finally,
+            "throw" => TokenType::Throw,
             "fn" => TokenType::Fn,
             "use" => TokenType::Use,
             // Type keywords

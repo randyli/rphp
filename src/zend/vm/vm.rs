@@ -1,6 +1,6 @@
 use crate::error::RuntimeError;
 use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
-use crate::zend::compiler::opcode::ClosureData;
+use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
 use crate::zend::types::{Zval, ZvalValue};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
@@ -25,6 +25,10 @@ pub struct ZendVM {
 
     // Current class context (for resolving 'self')
     current_class: Option<String>,
+
+    // Exception handling state
+    current_exception: Option<Zval>,       // Currently thrown exception
+    in_finally: bool,                       // Whether we're executing a finally block
 }
 
 struct ExecutionFrame {
@@ -41,6 +45,9 @@ struct ExecutionFrame {
     pending_method_call: Option<PendingMethodCall>,
     // Static method call preparation
     pending_static_method_call: Option<PendingStaticMethodCall>,
+
+    // Exception table for this frame
+    exception_table: Vec<ExceptionTableEntry>,
 }
 
 struct PendingCall {
@@ -72,6 +79,7 @@ impl ExecutionFrame {
             pending_call: None,
             pending_method_call: None,
             pending_static_method_call: None,
+            exception_table: Vec::new(),
         }
     }
 }
@@ -88,10 +96,102 @@ impl ZendVM {
             static_properties: HashMap::new(),
             constants: Vec::new(),
             current_class: None,
+            current_exception: None,
+            in_finally: false,
         }
     }
 
+    fn register_builtin_classes(&mut self) {
+        use crate::zend::compiler::{ClassProperty};
+        use crate::zend::ast::Visibility;
+
+        // Built-in Exception class
+        let exception_class = ClassEntry {
+            name: "Exception".to_string(),
+            parent: None,
+            interfaces: Vec::new(),
+            is_abstract: false,
+            properties: vec![
+                ClassProperty {
+                    name: "message".to_string(),
+                    visibility: Visibility::Protected,
+                    is_static: false,
+                    default_value: Some(Zval::new_string("".to_string())),
+                },
+                ClassProperty {
+                    name: "code".to_string(),
+                    visibility: Visibility::Protected,
+                    is_static: false,
+                    default_value: Some(Zval::new_long(0)),
+                },
+            ],
+            methods: vec![
+                // __construct($message = "", $code = 0)
+                ClassMethod {
+                    name: "__construct".to_string(),
+                    visibility: Visibility::Public,
+                    is_static: false,
+                    params: vec!["message".to_string(), "code".to_string()],
+                    instructions: vec![
+                        // $this->message = $message
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("message".to_string())).with_result(1),
+                        Instruction::new(Opcode::StoreProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        // $this->code = $code
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(2),
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("code".to_string())).with_result(3),
+                        Instruction::new(Opcode::StoreProperty).with_operand1(Operand::Tmp(2)).with_operand2(Operand::Const(1)).with_result(3),
+                        // return
+                        Instruction::new(Opcode::Return),
+                    ],
+                    constants: vec![
+                        Zval::new_string("message".to_string()),
+                        Zval::new_string("code".to_string()),
+                    ],
+                    exception_table: Vec::new(),
+                },
+                // getMessage()
+                ClassMethod {
+                    name: "getMessage".to_string(),
+                    visibility: Visibility::Public,
+                    is_static: false,
+                    params: vec![],
+                    instructions: vec![
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
+                        Instruction::new(Opcode::FetchProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
+                    ],
+                    constants: vec![
+                        Zval::new_string("message".to_string()),
+                    ],
+                    exception_table: Vec::new(),
+                },
+                // getCode()
+                ClassMethod {
+                    name: "getCode".to_string(),
+                    visibility: Visibility::Public,
+                    is_static: false,
+                    params: vec![],
+                    instructions: vec![
+                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
+                        Instruction::new(Opcode::FetchProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
+                    ],
+                    constants: vec![
+                        Zval::new_string("code".to_string()),
+                    ],
+                    exception_table: Vec::new(),
+                },
+            ],
+        };
+
+        self.classes.insert("Exception".to_string(), exception_class);
+    }
+
     pub fn execute(&mut self, script: CompiledScript) -> Result<(), RuntimeError> {
+        // Register built-in classes first
+        self.register_builtin_classes();
+
         // Initialization
         self.constants = script.constants.clone();
 
@@ -112,6 +212,7 @@ impl ZendVM {
 
         self.current_frame.instructions = script.instructions;
         self.current_frame.constants = script.constants;  // Set frame constants
+        self.current_frame.exception_table = script.exception_table;
 
         // Execute main loop
         self.run()
@@ -782,9 +883,120 @@ impl ZendVM {
             Opcode::InitProperty => {
                 // Initialize object property (not needed for now, already handled in NewObject)
             }
+
+            Opcode::Throw => {
+                if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
+                    let exception = self.get_temp(tmp_idx, inst.lineno)?;
+                    // Verify it's an object
+                    if !matches!(&exception.value, ZvalValue::Object(_)) {
+                        return Err(RuntimeError::new(
+                            "Cannot throw a non-object".to_string(),
+                            inst.lineno,
+                        ));
+                    }
+                    self.current_exception = Some(exception);
+                    let handled = self.handle_exception()?;
+                    if !handled {
+                        // No handler in current frame, exit run() to unwind
+                        self.current_frame.pc = self.current_frame.instructions.len();
+                    }
+                }
+            }
+
+            Opcode::EnterCatch => {
+                // Store exception into catch variable
+                if let Some(Operand::Var(var_name)) = inst.operand1 {
+                    if let Some(exception) = self.current_exception.take() {
+                        self.current_frame.symbol_table.insert(var_name, exception);
+                    }
+                }
+            }
+
+            Opcode::EnterFinally => {
+                self.in_finally = true;
+            }
+
+            Opcode::LeaveFinally => {
+                self.in_finally = false;
+                // If there's a pending exception, re-throw it
+                if self.current_exception.is_some() {
+                    let handled = self.handle_exception()?;
+                    if !handled {
+                        // Exit run() to continue unwinding
+                        self.current_frame.pc = self.current_frame.instructions.len();
+                    }
+                }
+            }
         }
 
         Ok(())
+    }
+
+    fn is_class_or_subclass(&self, object_class: &str, target_class: &str) -> bool {
+        if object_class == target_class {
+            return true;
+        }
+        // Walk parent chain
+        let mut current = object_class.to_string();
+        loop {
+            if let Some(class_entry) = self.classes.get(&current) {
+                if let Some(parent) = &class_entry.parent {
+                    if parent == target_class {
+                        return true;
+                    }
+                    current = parent.clone();
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+    }
+
+    fn handle_exception(&mut self) -> Result<bool, RuntimeError> {
+        // Returns Ok(true) if exception was handled (PC adjusted),
+        //         Ok(false) if no handler found in current frame (caller must handle)
+
+        let exception_class = if let Some(ref exc) = self.current_exception {
+            if let ZvalValue::Object(obj_rc) = &exc.value {
+                obj_rc.borrow().class_name.clone()
+            } else {
+                return Err(RuntimeError::new(
+                    "throw value is not an object".to_string(),
+                    0,
+                ));
+            }
+        } else {
+            return Ok(true); // No exception
+        };
+
+        let throw_pc = self.current_frame.pc.saturating_sub(1);
+
+        for entry in &self.current_frame.exception_table.clone() {
+            if throw_pc >= entry.try_start && throw_pc < entry.try_end {
+                // Check catch entries
+                for catch_entry in &entry.catch_entries {
+                    for class_name in &catch_entry.class_names {
+                        if self.is_class_or_subclass(&exception_class, class_name) {
+                            self.current_frame.pc = catch_entry.catch_start;
+                            return Ok(true);
+                        }
+                    }
+                }
+
+                // No matching catch, check for finally
+                if let Some(finally_start) = entry.finally_start {
+                    self.current_frame.pc = finally_start;
+                    return Ok(true); // finally will re-throw via LeaveFinally
+                }
+            }
+        }
+
+        // No handler in current frame
+        // Set PC to exit run() loop
+        self.current_frame.pc = self.current_frame.instructions.len();
+        Ok(false)
     }
 
     fn get_var(&self, name: &str, lineno: u32) -> Result<Zval, RuntimeError> {
@@ -935,6 +1147,7 @@ impl ZendVM {
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func.instructions;
         new_frame.constants = func.constants;  // Set function's constants
+        new_frame.exception_table = func.exception_table;
 
         // Bind parameters
         for (i, param_name) in func.params.iter().enumerate() {
@@ -963,6 +1176,16 @@ impl ZendVM {
         // Restore caller frame
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
+        }
+
+        // Check for pending exception that wasn't handled in the function
+        if self.current_exception.is_some() {
+            let handled = self.handle_exception()?;
+            if !handled {
+                // Exit caller's run() too, to continue unwinding
+                self.current_frame.pc = self.current_frame.instructions.len();
+            }
+            return Ok(Zval::new_null());
         }
 
         if std::env::var("RPHP_DEBUG").is_ok() {
@@ -1028,13 +1251,24 @@ impl ZendVM {
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
         new_frame.constants = method.constants;  // Set method's constants
+        new_frame.exception_table = method.exception_table;
 
         // Bind $this variable
         new_frame.symbol_table.insert("this".to_string(), object);
 
-        // Bind parameters
+        // Bind parameters (with default values for built-in Exception and subclasses)
+        let mut padded_args = args.clone();
+        if self.is_class_or_subclass(&class_name, "Exception") && method_name == "__construct" {
+            while padded_args.len() < method.params.len() {
+                if padded_args.len() == 0 {
+                    padded_args.push(Zval::new_string("".to_string()));
+                } else if padded_args.len() == 1 {
+                    padded_args.push(Zval::new_long(0));
+                }
+            }
+        }
         for (i, param_name) in method.params.iter().enumerate() {
-            if let Some(arg) = args.get(i) {
+            if let Some(arg) = padded_args.get(i) {
                 new_frame.symbol_table.insert(param_name.clone(), arg.clone());
             }
         }
@@ -1052,6 +1286,16 @@ impl ZendVM {
         // Restore caller frame
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
+        }
+
+        // Check for pending exception that wasn't handled in the method
+        if self.current_exception.is_some() {
+            let handled = self.handle_exception()?;
+            if !handled {
+                // Exit caller's run() too, to continue unwinding
+                self.current_frame.pc = self.current_frame.instructions.len();
+            }
+            return Ok(Zval::new_null());
         }
 
         Ok(return_value)
@@ -1101,6 +1345,7 @@ impl ZendVM {
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
         new_frame.constants = method.constants;  // Set method's constants
+        new_frame.exception_table = method.exception_table;
 
         // Bind parameters (no $this for static methods)
         for (i, param_name) in method.params.iter().enumerate() {
@@ -1126,6 +1371,16 @@ impl ZendVM {
             self.current_frame = caller_frame;
         }
         self.current_class = old_class;
+
+        // Check for pending exception that wasn't handled in the static method
+        if self.current_exception.is_some() {
+            let handled = self.handle_exception()?;
+            if !handled {
+                // Exit caller's run() too, to continue unwinding
+                self.current_frame.pc = self.current_frame.instructions.len();
+            }
+            return Ok(Zval::new_null());
+        }
 
         Ok(return_value)
     }
@@ -1157,6 +1412,7 @@ impl ZendVM {
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = closure.instructions.clone();
         new_frame.constants = closure.constants.clone();
+        // Note: closures don't have exception_table yet (would need compiler support)
 
         // Inject captured variables first
         for (name, val) in &closure.captured_vars {
@@ -1179,6 +1435,16 @@ impl ZendVM {
 
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
+        }
+
+        // Check for pending exception that wasn't handled in the closure
+        if self.current_exception.is_some() {
+            let handled = self.handle_exception()?;
+            if !handled {
+                // Exit caller's run() too, to continue unwinding
+                self.current_frame.pc = self.current_frame.instructions.len();
+            }
+            return Ok(Zval::new_null());
         }
 
         Ok(return_value)

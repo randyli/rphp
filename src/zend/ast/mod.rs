@@ -40,6 +40,12 @@ pub enum StatementKind {
     Return(Option<Expr>),
     Break,
     Continue,
+    TryCatch {
+        try_block: Vec<Statement>,
+        catches: Vec<CatchClause>,
+        finally_block: Option<Vec<Statement>>,
+    },
+    Throw(Expr),
     Class {
         name: String,
         parent: Option<String>,  // Parent class name
@@ -91,6 +97,14 @@ pub struct InterfaceMethod {
     pub name: String,
     pub params: Vec<Parameter>,
     pub return_type: Option<TypeDeclaration>,
+}
+
+/// Catch clause in try/catch statement
+#[derive(Debug, Clone)]
+pub struct CatchClause {
+    pub types: Vec<String>,       // Exception class names (multi-catch: Exception | RuntimeException)
+    pub variable: String,          // The $e variable name
+    pub body: Vec<Statement>,
 }
 
 /// Visibility modifier

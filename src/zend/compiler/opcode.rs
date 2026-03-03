@@ -77,6 +77,12 @@ pub enum Opcode {
 
     // Closure operations
     CreateClosure,  // Create closure from compiled data
+
+    // Exception handling
+    Throw,          // Throw exception object
+    EnterCatch,     // Store exception into catch variable
+    EnterFinally,   // Enter finally block
+    LeaveFinally,   // Leave finally block, may re-throw pending exception
 }
 
 /// Instruction operand
@@ -150,6 +156,7 @@ pub struct FunctionEntry {
     pub params: Vec<String>,
     pub instructions: Vec<Instruction>,
     pub constants: Vec<Zval>,
+    pub exception_table: Vec<ExceptionTableEntry>,
 }
 
 /// Class property
@@ -170,6 +177,7 @@ pub struct ClassMethod {
     pub params: Vec<String>,
     pub instructions: Vec<Instruction>,
     pub constants: Vec<Zval>,
+    pub exception_table: Vec<ExceptionTableEntry>,
 }
 
 /// Class entry
@@ -192,6 +200,24 @@ pub struct ClosureData {
     pub use_vars: Vec<String>,  // names of variables to capture at creation time
 }
 
+/// Catch entry in exception table
+#[derive(Debug, Clone)]
+pub struct CatchTableEntry {
+    pub class_names: Vec<String>,  // Exception types to catch
+    pub catch_start: usize,        // PC to jump to for this catch
+    pub variable: String,           // Variable name for $e
+}
+
+/// Exception table entry - maps try block range to handlers
+#[derive(Debug, Clone)]
+pub struct ExceptionTableEntry {
+    pub try_start: usize,                  // PC where try block starts
+    pub try_end: usize,                    // PC where try block ends
+    pub catch_entries: Vec<CatchTableEntry>, // Catch handlers
+    pub finally_start: Option<usize>,       // PC where finally starts
+    pub finally_end: Option<usize>,         // PC where finally ends
+}
+
 /// Compiled script
 #[derive(Debug, Clone)]
 pub struct CompiledScript {
@@ -200,4 +226,5 @@ pub struct CompiledScript {
     pub functions: Vec<FunctionEntry>,
     pub classes: Vec<ClassEntry>,
     pub closures: Vec<ClosureData>,  // Compiled closures
+    pub exception_table: Vec<ExceptionTableEntry>,
 }
