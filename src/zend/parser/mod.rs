@@ -1,3 +1,5 @@
+//! Recursive descent parser: transforms a token stream into an Abstract Syntax Tree (AST).
+
 use crate::error::ParseError;
 use crate::zend::ast::*;
 use crate::zend::lexer::{Token, TokenType};
@@ -257,46 +259,8 @@ impl Parser {
         };
 
         self.consume(&TokenType::OpenParen, "Expected '(' after function name")?;
-
-        let mut params = Vec::new();
-        if !self.match_token(&TokenType::CloseParen) {
-            loop {
-                // Check if parameter has type declaration
-                let type_decl = if self.is_type_keyword() {
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
-
-                match &self.current_token().token_type {
-                    TokenType::Variable(var_name) => {
-                        let param_name = var_name.clone();
-                        self.advance();
-                        params.push(Parameter {
-                            name: param_name,
-                            type_decl,
-                            default_value: None,
-                        });
-                    }
-                    _ => return Err(self.error("Expected parameter name")),
-                }
-
-                if !self.match_token(&TokenType::Comma) {
-                    break;
-                }
-                self.advance();
-            }
-        }
-
-        self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-        // Parse return type: function foo(): int
-        let return_type = if self.match_token(&TokenType::Colon) {
-            self.advance();
-            Some(self.parse_type_declaration()?)
-        } else {
-            None
-        };
+        let params = self.parse_parameter_list()?;
+        let return_type = self.parse_return_type_decl()?;
 
         let body = self.parse_block()?;
 
@@ -311,7 +275,12 @@ impl Parser {
         let line = self.current_token().line as u32;
         let column = self.current_token().column as u32;
         self.advance(); // consume 'class'
+        self.parse_class_declaration_inner(false, line, column)
+    }
 
+    /// Shared class parser for both regular and abstract classes.
+    /// Called after 'class' keyword has been consumed.
+    fn parse_class_declaration_inner(&mut self, is_abstract: bool, line: u32, column: u32) -> Result<Statement, ParseError> {
         let name = match &self.current_token().token_type {
             TokenType::Identifier(n) => {
                 let name = n.clone();
@@ -395,22 +364,7 @@ impl Parser {
                 false
             };
 
-            // Parse visibility modifier
-            let visibility = match &self.current_token().token_type {
-                TokenType::Public => {
-                    self.advance();
-                    Visibility::Public
-                }
-                TokenType::Private => {
-                    self.advance();
-                    Visibility::Private
-                }
-                TokenType::Protected => {
-                    self.advance();
-                    Visibility::Protected
-                }
-                _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
-            };
+            let visibility = self.parse_visibility_modifier()?;
 
             // Check for 'static' modifier
             let is_static = if self.match_token(&TokenType::Static) {
@@ -428,110 +382,7 @@ impl Parser {
                 false
             };
 
-            // Check for type declaration before variable
-            let type_decl = if self.is_type_keyword() {
-                Some(self.parse_type_declaration()?)
-            } else {
-                None
-            };
-
-            // Check if it's a method (function keyword) or property ($variable)
-            if self.match_token(&TokenType::Function) {
-                // Parse method
-                self.advance(); // consume 'function'
-
-                let method_name = match &self.current_token().token_type {
-                    TokenType::Identifier(n) => {
-                        let name = n.clone();
-                        self.advance();
-                        name
-                    }
-                    _ => return Err(self.error("Expected method name")),
-                };
-
-                self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
-
-                let mut params = Vec::new();
-                if !self.match_token(&TokenType::CloseParen) {
-                    loop {
-                        // Check if parameter has type declaration
-                        let type_decl = if self.is_type_keyword() {
-                            Some(self.parse_type_declaration()?)
-                        } else {
-                            None
-                        };
-
-                        match &self.current_token().token_type {
-                            TokenType::Variable(var_name) => {
-                                let param_name = var_name.clone();
-                                self.advance();
-                                params.push(Parameter {
-                                    name: param_name,
-                                    type_decl,
-                                    default_value: None,
-                                });
-                            }
-                            _ => return Err(self.error("Expected parameter name")),
-                        }
-
-                        if !self.match_token(&TokenType::Comma) {
-                            break;
-                        }
-                        self.advance();
-                    }
-                }
-
-                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-                // Parse return type: method foo(): int
-                let return_type = if self.match_token(&TokenType::Colon) {
-                    self.advance();
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
-
-                // Abstract methods have no body (just semicolon)
-                let body = if is_abstract {
-                    self.consume(&TokenType::Semicolon, "Expected ';' after abstract method declaration")?;
-                    Vec::new()
-                } else {
-                    self.parse_block()?
-                };
-
-                methods.push(Method {
-                    visibility,
-                    is_static,
-                    is_abstract,
-                    name: method_name,
-                    params,
-                    return_type,
-                    body,
-                });
-            } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
-                // Parse property
-                let prop_name = var_name.clone();
-                self.advance();
-
-                let default_value = if self.match_token(&TokenType::Assign) {
-                    self.advance();
-                    Some(self.parse_expression()?)
-                } else {
-                    None
-                };
-
-                self.consume(&TokenType::Semicolon, "Expected ';' after property declaration")?;
-
-                properties.push(Property {
-                    visibility,
-                    is_static,
-                    name: prop_name,
-                    type_decl,
-                    default_value,
-                });
-            } else {
-                return Err(self.error("Expected method or property declaration"));
-            }
+            self.parse_class_member(visibility, is_static, is_abstract, &mut properties, &mut methods)?;
         }
 
         self.consume(&TokenType::CloseBrace, "Expected '}' after class body")?;
@@ -541,7 +392,7 @@ impl Parser {
                 name,
                 parent,
                 interfaces,
-                is_abstract: false,
+                is_abstract,
                 traits: used_traits,
                 properties,
                 methods,
@@ -1205,42 +1056,8 @@ impl Parser {
                 // Anonymous function: function($x) use ($y) { ... }
                 self.advance(); // consume 'function'
                 self.consume(&TokenType::OpenParen, "Expected '(' after 'function'")?;
-
-                let mut params = Vec::new();
-                if !self.match_token(&TokenType::CloseParen) {
-                    loop {
-                        let type_decl = if self.is_type_keyword() {
-                            Some(self.parse_type_declaration()?)
-                        } else {
-                            None
-                        };
-                        match &self.current_token().token_type {
-                            TokenType::Variable(var_name) => {
-                                let param_name = var_name.clone();
-                                self.advance();
-                                params.push(Parameter {
-                                    name: param_name,
-                                    type_decl,
-                                    default_value: None,
-                                });
-                            }
-                            _ => return Err(self.error("Expected parameter name")),
-                        }
-                        if !self.match_token(&TokenType::Comma) {
-                            break;
-                        }
-                        self.advance();
-                    }
-                }
-                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-                // Parse return type
-                let return_type = if self.match_token(&TokenType::Colon) {
-                    self.advance();
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
+                let params = self.parse_parameter_list()?;
+                let return_type = self.parse_return_type_decl()?;
 
                 // Parse use clause: use ($x, $y)
                 let mut use_vars = Vec::new();
@@ -1280,42 +1097,8 @@ impl Parser {
                 // Arrow function: fn($x) => $x * 2
                 self.advance(); // consume 'fn'
                 self.consume(&TokenType::OpenParen, "Expected '(' after 'fn'")?;
-
-                let mut params = Vec::new();
-                if !self.match_token(&TokenType::CloseParen) {
-                    loop {
-                        let type_decl = if self.is_type_keyword() {
-                            Some(self.parse_type_declaration()?)
-                        } else {
-                            None
-                        };
-                        match &self.current_token().token_type {
-                            TokenType::Variable(var_name) => {
-                                let param_name = var_name.clone();
-                                self.advance();
-                                params.push(Parameter {
-                                    name: param_name,
-                                    type_decl,
-                                    default_value: None,
-                                });
-                            }
-                            _ => return Err(self.error("Expected parameter name")),
-                        }
-                        if !self.match_token(&TokenType::Comma) {
-                            break;
-                        }
-                        self.advance();
-                    }
-                }
-                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-                // Parse optional return type
-                let return_type = if self.match_token(&TokenType::Colon) {
-                    self.advance();
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
+                let params = self.parse_parameter_list()?;
+                let return_type = self.parse_return_type_decl()?;
 
                 self.consume(&TokenType::DoubleArrow, "Expected '=>' after arrow function parameters")?;
 
@@ -1424,6 +1207,153 @@ impl Parser {
         }
     }
 
+    /// Parse a parenthesized parameter list: `(type $param, type $param, ...)`
+    /// Used by function declarations, class/trait/interface methods, closures, and arrow functions.
+    /// The opening `(` must already be consumed. This method consumes through the closing `)`.
+    fn parse_parameter_list(&mut self) -> Result<Vec<Parameter>, ParseError> {
+        let mut params = Vec::new();
+        if !self.match_token(&TokenType::CloseParen) {
+            loop {
+                let type_decl = if self.is_type_keyword() {
+                    Some(self.parse_type_declaration()?)
+                } else {
+                    None
+                };
+
+                match &self.current_token().token_type {
+                    TokenType::Variable(var_name) => {
+                        let param_name = var_name.clone();
+                        self.advance();
+                        params.push(Parameter {
+                            name: param_name,
+                            type_decl,
+                            default_value: None,
+                        });
+                    }
+                    _ => return Err(self.error("Expected parameter name")),
+                }
+
+                if !self.match_token(&TokenType::Comma) {
+                    break;
+                }
+                self.advance();
+            }
+        }
+        self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
+        Ok(params)
+    }
+
+    /// Parse an optional return type declaration after `)`: `: type`
+    /// Returns `None` if no colon follows.
+    fn parse_return_type_decl(&mut self) -> Result<Option<TypeDeclaration>, ParseError> {
+        if self.match_token(&TokenType::Colon) {
+            self.advance();
+            Ok(Some(self.parse_type_declaration()?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Parse a visibility modifier: `public`, `private`, or `protected`.
+    /// Returns an error if the current token is not a visibility keyword.
+    fn parse_visibility_modifier(&mut self) -> Result<Visibility, ParseError> {
+        match &self.current_token().token_type {
+            TokenType::Public => {
+                self.advance();
+                Ok(Visibility::Public)
+            }
+            TokenType::Private => {
+                self.advance();
+                Ok(Visibility::Private)
+            }
+            TokenType::Protected => {
+                self.advance();
+                Ok(Visibility::Protected)
+            }
+            _ => Err(self.error("Expected visibility modifier (public, private, protected)")),
+        }
+    }
+
+    /// Parse a class member (method or property) after visibility/static/abstract modifiers
+    /// have been consumed. Used by both class and abstract class declarations.
+    fn parse_class_member(
+        &mut self,
+        visibility: Visibility,
+        is_static: bool,
+        is_abstract: bool,
+        properties: &mut Vec<Property>,
+        methods: &mut Vec<Method>,
+    ) -> Result<(), ParseError> {
+        // Check for type declaration before variable
+        let type_decl = if self.is_type_keyword() {
+            Some(self.parse_type_declaration()?)
+        } else {
+            None
+        };
+
+        // Check if it's a method (function keyword) or property ($variable)
+        if self.match_token(&TokenType::Function) {
+            // Parse method
+            self.advance(); // consume 'function'
+
+            let method_name = match &self.current_token().token_type {
+                TokenType::Identifier(n) => {
+                    let name = n.clone();
+                    self.advance();
+                    name
+                }
+                _ => return Err(self.error("Expected method name")),
+            };
+
+            self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
+            let params = self.parse_parameter_list()?;
+            let return_type = self.parse_return_type_decl()?;
+
+            // Abstract methods have no body (just semicolon)
+            let body = if is_abstract {
+                self.consume(&TokenType::Semicolon, "Expected ';' after abstract method declaration")?;
+                Vec::new()
+            } else {
+                self.parse_block()?
+            };
+
+            methods.push(Method {
+                visibility,
+                is_static,
+                is_abstract,
+                name: method_name,
+                params,
+                return_type,
+                body,
+            });
+        } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
+            // Parse property
+            let prop_name = var_name.clone();
+            self.advance();
+
+            let default_value = if self.match_token(&TokenType::Assign) {
+                self.advance();
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+
+            self.consume(&TokenType::Semicolon, "Expected ';' after property declaration")?;
+
+            properties.push(Property {
+                visibility,
+                is_static,
+                name: prop_name,
+                type_decl,
+                default_value,
+            });
+        } else {
+            return Err(self.error("Expected method or property declaration"));
+        }
+
+        Ok(())
+    }
+
     /// Parse type declaration: int, string, ?int, int|string, etc.
     fn parse_type_declaration(&mut self) -> Result<TypeDeclaration, ParseError> {
         // Handle nullable type: ?int, ?string
@@ -1498,250 +1428,13 @@ impl Parser {
         )
     }
 
-    /// Parse abstract class declaration
+    /// Parse abstract class declaration: consumes 'abstract' then delegates to shared class parser
     fn parse_abstract_class_declaration(&mut self) -> Result<Statement, ParseError> {
         let line = self.current_token().line as u32;
         let column = self.current_token().column as u32;
         self.advance(); // consume 'abstract'
-
         self.consume(&TokenType::Class, "Expected 'class' after 'abstract'")?;
-
-        let name = match &self.current_token().token_type {
-            TokenType::Identifier(n) => {
-                let name = n.clone();
-                self.advance();
-                name
-            }
-            _ => return Err(self.error("Expected class name")),
-        };
-
-        // Check for 'extends' keyword
-        let parent = if self.match_token(&TokenType::Extends) {
-            self.advance();
-            match &self.current_token().token_type {
-                TokenType::Identifier(parent_name) => {
-                    let parent = parent_name.clone();
-                    self.advance();
-                    Some(parent)
-                }
-                _ => return Err(self.error("Expected parent class name after 'extends'")),
-            }
-        } else {
-            None
-        };
-
-        // Check for 'implements' keyword
-        let mut interfaces = Vec::new();
-        if self.match_token(&TokenType::Implements) {
-            self.advance();
-            loop {
-                match &self.current_token().token_type {
-                    TokenType::Identifier(interface_name) => {
-                        interfaces.push(interface_name.clone());
-                        self.advance();
-                    }
-                    _ => return Err(self.error("Expected interface name after 'implements'")),
-                }
-                if !self.match_token(&TokenType::Comma) {
-                    break;
-                }
-                self.advance();
-            }
-        }
-
-        self.consume(&TokenType::OpenBrace, "Expected '{' after class name")?;
-
-        let mut properties = Vec::new();
-        let mut methods = Vec::new();
-        let mut used_traits: Vec<String> = Vec::new();
-
-        while !self.match_token(&TokenType::CloseBrace) && !self.is_at_end() {
-            // Check for trait use statement: use TraitName1, TraitName2;
-            if self.check(&TokenType::Use) {
-                self.advance(); // consume 'use'
-                loop {
-                    if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
-                        used_traits.push(name.clone());
-                        self.advance();
-                    } else {
-                        return Err(ParseError::UnexpectedToken {
-                            expected: "trait name".to_string(),
-                            found: format!("{:?}", self.current_token().token_type),
-                            line: self.current_token().line,
-                            column: self.current_token().column,
-                        });
-                    }
-                    if self.check(&TokenType::Comma) {
-                        self.advance();
-                    } else {
-                        break;
-                    }
-                }
-                self.consume(&TokenType::Semicolon, "Expected ';' after use statement")?;
-                continue;
-            }
-
-            // Check for 'abstract' modifier first (can come before visibility: abstract public function)
-            let is_abstract_prefix = if self.match_token(&TokenType::Abstract) {
-                self.advance();
-                true
-            } else {
-                false
-            };
-
-            // Parse visibility modifier
-            let visibility = match &self.current_token().token_type {
-                TokenType::Public => {
-                    self.advance();
-                    Visibility::Public
-                }
-                TokenType::Private => {
-                    self.advance();
-                    Visibility::Private
-                }
-                TokenType::Protected => {
-                    self.advance();
-                    Visibility::Protected
-                }
-                _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
-            };
-
-            // Check for 'static' modifier
-            let is_static = if self.match_token(&TokenType::Static) {
-                self.advance();
-                true
-            } else {
-                false
-            };
-
-            // Check for 'abstract' modifier for methods (can also come after visibility: public abstract function)
-            let is_abstract = is_abstract_prefix || if self.match_token(&TokenType::Abstract) {
-                self.advance();
-                true
-            } else {
-                false
-            };
-
-            // Check for type declaration before variable
-            let type_decl = if self.is_type_keyword() {
-                Some(self.parse_type_declaration()?)
-            } else {
-                None
-            };
-
-            // Check if it's a method (function keyword) or property ($variable)
-            if self.match_token(&TokenType::Function) {
-                // Parse method
-                self.advance();
-
-                let method_name = match &self.current_token().token_type {
-                    TokenType::Identifier(n) => {
-                        let name = n.clone();
-                        self.advance();
-                        name
-                    }
-                    _ => return Err(self.error("Expected method name")),
-                };
-
-                self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
-
-                let mut params = Vec::new();
-                if !self.match_token(&TokenType::CloseParen) {
-                    loop {
-                        let type_decl = if self.is_type_keyword() {
-                            Some(self.parse_type_declaration()?)
-                        } else {
-                            None
-                        };
-
-                        match &self.current_token().token_type {
-                            TokenType::Variable(var_name) => {
-                                let param_name = var_name.clone();
-                                self.advance();
-                                params.push(Parameter {
-                                    name: param_name,
-                                    type_decl,
-                                    default_value: None,
-                                });
-                            }
-                            _ => return Err(self.error("Expected parameter name")),
-                        }
-
-                        if !self.match_token(&TokenType::Comma) {
-                            break;
-                        }
-                        self.advance();
-                    }
-                }
-
-                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-                // Parse return type
-                let return_type = if self.match_token(&TokenType::Colon) {
-                    self.advance();
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
-
-                // Abstract methods have no body (just semicolon)
-                let body = if is_abstract {
-                    self.consume(&TokenType::Semicolon, "Expected ';' after abstract method declaration")?;
-                    Vec::new()
-                } else {
-                    self.parse_block()?
-                };
-
-                methods.push(Method {
-                    visibility,
-                    is_static,
-                    is_abstract,
-                    name: method_name,
-                    params,
-                    return_type,
-                    body,
-                });
-            } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
-                // Parse property
-                let prop_name = var_name.clone();
-                self.advance();
-
-                let default_value = if self.match_token(&TokenType::Assign) {
-                    self.advance();
-                    Some(self.parse_expression()?)
-                } else {
-                    None
-                };
-
-                self.consume(&TokenType::Semicolon, "Expected ';' after property declaration")?;
-
-                properties.push(Property {
-                    visibility,
-                    is_static,
-                    name: prop_name,
-                    type_decl,
-                    default_value,
-                });
-            } else {
-                return Err(self.error("Expected method or property declaration"));
-            }
-        }
-
-        self.consume(&TokenType::CloseBrace, "Expected '}' after class body")?;
-
-        Ok(Statement {
-            kind: StatementKind::Class {
-                name,
-                parent,
-                interfaces,
-                is_abstract: true,
-                traits: used_traits,
-                properties,
-                methods,
-            },
-            line,
-            column,
-        })
+        self.parse_class_declaration_inner(true, line, column)
     }
 
     /// Parse interface declaration
@@ -1797,45 +1490,8 @@ impl Parser {
             };
 
             self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
-
-            let mut params = Vec::new();
-            if !self.match_token(&TokenType::CloseParen) {
-                loop {
-                    let type_decl = if self.is_type_keyword() {
-                        Some(self.parse_type_declaration()?)
-                    } else {
-                        None
-                    };
-
-                    match &self.current_token().token_type {
-                        TokenType::Variable(var_name) => {
-                            let param_name = var_name.clone();
-                            self.advance();
-                            params.push(Parameter {
-                                name: param_name,
-                                type_decl,
-                                default_value: None,
-                            });
-                        }
-                        _ => return Err(self.error("Expected parameter name")),
-                    }
-
-                    if !self.match_token(&TokenType::Comma) {
-                        break;
-                    }
-                    self.advance();
-                }
-            }
-
-            self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-            // Parse return type
-            let return_type = if self.match_token(&TokenType::Colon) {
-                self.advance();
-                Some(self.parse_type_declaration()?)
-            } else {
-                None
-            };
+            let params = self.parse_parameter_list()?;
+            let return_type = self.parse_return_type_decl()?;
 
             self.consume(&TokenType::Semicolon, "Expected ';' after interface method declaration")?;
 
@@ -1885,22 +1541,7 @@ impl Parser {
 
         // Parse trait body (same as class body but no abstract methods)
         while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
-            // Parse visibility (required)
-            let visibility = match &self.current_token().token_type {
-                TokenType::Public => {
-                    self.advance();
-                    Visibility::Public
-                }
-                TokenType::Private => {
-                    self.advance();
-                    Visibility::Private
-                }
-                TokenType::Protected => {
-                    self.advance();
-                    Visibility::Protected
-                }
-                _ => return Err(self.error("Expected visibility modifier (public, private, protected)")),
-            };
+            let visibility = self.parse_visibility_modifier()?;
 
             // Check for static
             let is_static = if self.check(&TokenType::Static) {
@@ -1928,41 +1569,8 @@ impl Parser {
                 };
 
                 self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
-                let mut params = Vec::new();
-                if !self.match_token(&TokenType::CloseParen) {
-                    loop {
-                        let type_decl = if self.is_type_keyword() {
-                            Some(self.parse_type_declaration()?)
-                        } else {
-                            None
-                        };
-                        match &self.current_token().token_type {
-                            TokenType::Variable(var_name) => {
-                                let param_name = var_name.clone();
-                                self.advance();
-                                params.push(Parameter {
-                                    name: param_name,
-                                    type_decl,
-                                    default_value: None,
-                                });
-                            }
-                            _ => return Err(self.error("Expected parameter name")),
-                        }
-                        if !self.match_token(&TokenType::Comma) {
-                            break;
-                        }
-                        self.advance();
-                    }
-                }
-                self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
-
-                // Parse return type
-                let return_type = if self.match_token(&TokenType::Colon) {
-                    self.advance();
-                    Some(self.parse_type_declaration()?)
-                } else {
-                    None
-                };
+                let params = self.parse_parameter_list()?;
+                let return_type = self.parse_return_type_decl()?;
 
                 // Parse method body
                 self.consume(&TokenType::OpenBrace, "Expected '{' for method body")?;
@@ -2200,22 +1808,24 @@ impl Parser {
         }
 
         // First identifier
-        if let TokenType::Identifier(ident) = &self.current_token().token_type.clone() {
-            name.push_str(ident);
-            self.advance();
-        } else {
-            return Err(self.error("Expected namespace name"));
+        match &self.current_token().token_type {
+            TokenType::Identifier(ident) => {
+                name.push_str(ident);
+                self.advance();
+            }
+            _ => return Err(self.error("Expected namespace name")),
         }
 
         // Subsequent \Identifier segments
         while self.check(&TokenType::Backslash) {
             self.advance(); // consume '\'
             name.push('\\');
-            if let TokenType::Identifier(ident) = &self.current_token().token_type.clone() {
-                name.push_str(ident);
-                self.advance();
-            } else {
-                return Err(self.error("Expected identifier after '\\'"));
+            match &self.current_token().token_type {
+                TokenType::Identifier(ident) => {
+                    name.push_str(ident);
+                    self.advance();
+                }
+                _ => return Err(self.error("Expected identifier after '\\'")),
             }
         }
 

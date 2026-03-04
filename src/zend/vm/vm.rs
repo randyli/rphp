@@ -1,10 +1,17 @@
 use crate::error::RuntimeError;
-use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
+use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, FOREACH_INDEX_PREFIX};
 use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
 use crate::zend::types::{Zval, ZvalValue};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use std::collections::{HashMap, HashSet};
+
+/// Include type constants matching compiler encoding in IncludeOrEval opcode.
+#[allow(dead_code)]
+const INCLUDE_TYPE_INCLUDE: i64 = 0;
+const INCLUDE_TYPE_INCLUDE_ONCE: i64 = 1;
+const INCLUDE_TYPE_REQUIRE: i64 = 2;
+const INCLUDE_TYPE_REQUIRE_ONCE: i64 = 3;
 
 pub struct ZendVM {
     // Execution context
@@ -283,55 +290,19 @@ impl ZendVM {
                 }
             }
 
-            Opcode::Add => {
+            Opcode::Add | Opcode::Sub | Opcode::Mul | Opcode::Div => {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
                     let left = self.get_temp(*left_idx, inst.lineno)?;
                     let right = self.get_temp(*right_idx, inst.lineno)?;
-                    let result = self.add_values(&left, &right)?;
-
-                    if let Some(result_idx) = inst.result {
-                        self.set_temp(result_idx, result);
-                    }
-                }
-            }
-
-            Opcode::Sub => {
-                if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
-                    (&inst.operand1, &inst.operand2)
-                {
-                    let left = self.get_temp(*left_idx, inst.lineno)?;
-                    let right = self.get_temp(*right_idx, inst.lineno)?;
-                    let result = self.sub_values(&left, &right)?;
-
-                    if let Some(result_idx) = inst.result {
-                        self.set_temp(result_idx, result);
-                    }
-                }
-            }
-
-            Opcode::Mul => {
-                if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
-                    (&inst.operand1, &inst.operand2)
-                {
-                    let left = self.get_temp(*left_idx, inst.lineno)?;
-                    let right = self.get_temp(*right_idx, inst.lineno)?;
-                    let result = self.mul_values(&left, &right)?;
-
-                    if let Some(result_idx) = inst.result {
-                        self.set_temp(result_idx, result);
-                    }
-                }
-            }
-
-            Opcode::Div => {
-                if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
-                    (&inst.operand1, &inst.operand2)
-                {
-                    let left = self.get_temp(*left_idx, inst.lineno)?;
-                    let right = self.get_temp(*right_idx, inst.lineno)?;
-                    let result = self.div_values(&left, &right, inst.lineno)?;
+                    let result = match inst.opcode {
+                        Opcode::Add => self.add_values(&left, &right)?,
+                        Opcode::Sub => self.sub_values(&left, &right)?,
+                        Opcode::Mul => self.mul_values(&left, &right)?,
+                        Opcode::Div => self.div_values(&left, &right, inst.lineno)?,
+                        _ => unreachable!(),
+                    };
 
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
@@ -651,17 +622,8 @@ impl ZendVM {
                     let class_name_zval = self.current_frame.constants[*class_name_idx].clone();
                     let class_name = class_name_zval.to_string();
 
-                    // Find class definition: try exact name first, then global fallback
-                    let class_entry = self.classes.get(&class_name)
-                        .or_else(|| {
-                            if class_name.contains('\\') {
-                                let short_name = class_name.rsplit('\\').next().unwrap_or(&class_name);
-                                self.classes.get(short_name)
-                            } else {
-                                None
-                            }
-                        })
-                        .cloned();
+                    // Find class definition with namespace fallback
+                    let class_entry = self.resolve_class(&class_name).cloned();
 
                     if let Some(class_entry) = class_entry {
                         // Check if class is abstract
@@ -966,120 +928,11 @@ impl ZendVM {
                 {
                     let path_zval = self.get_temp(*path_idx, inst.lineno)?;
                     let file_path_raw = path_zval.to_string();
-
                     let type_val = self.current_frame.constants[*type_idx].to_long();
-                    let is_require = type_val == 2 || type_val == 3;
-                    let is_once = type_val == 1 || type_val == 3;
 
-                    // Resolve file path relative to current script
-                    let resolved_path = self.resolve_include_path(&file_path_raw);
-
-                    // For _once variants, check if already included
-                    if is_once {
-                        if self.included_files.contains(&resolved_path) {
-                            // Already included, return true
-                            if let Some(result_idx) = inst.result {
-                                self.set_temp(result_idx, Zval::new_bool(true));
-                            }
-                            return Ok(());
-                        }
-                    }
-
-                    // Read the file
-                    let source = match std::fs::read_to_string(&resolved_path) {
-                        Ok(source) => source,
-                        Err(_) => {
-                            if is_require {
-                                return Err(RuntimeError::new(
-                                    format!("require(): Failed opening required '{}' (resolved to '{}')",
-                                        file_path_raw, resolved_path),
-                                    inst.lineno,
-                                ));
-                            } else {
-                                // include returns false on failure
-                                if let Some(result_idx) = inst.result {
-                                    self.set_temp(result_idx, Zval::new_bool(false));
-                                }
-                                return Ok(());
-                            }
-                        }
-                    };
-
-                    // Track included file
-                    self.included_files.insert(resolved_path.clone());
-
-                    // Compile the included file
-                    let compiled = match crate::compile_script(&source) {
-                        Ok(script) => script,
-                        Err(e) => {
-                            return Err(RuntimeError::new(
-                                format!("Error compiling '{}': {}", file_path_raw, e),
-                                inst.lineno,
-                            ));
-                        }
-                    };
-
-                    // Register included file's functions and classes into VM's global tables
-                    for func in compiled.functions {
-                        self.functions.insert(func.name.clone(), func);
-                    }
-                    for class in compiled.classes {
-                        self.classes.insert(class.name.clone(), class);
-                    }
-                    for closure_data in &compiled.closures {
-                        self.closures.push(closure_data.clone());
-                    }
-
-                    // Execute the included file's top-level instructions
-                    // Included code shares the caller's variable scope
-                    let old_script_path = self.script_path.clone();
-                    self.script_path = Some(resolved_path);
-
-                    let mut include_frame = ExecutionFrame::new();
-                    include_frame.instructions = compiled.instructions;
-                    include_frame.constants = compiled.constants;
-                    include_frame.exception_table = compiled.exception_table;
-                    // Share caller's symbol table
-                    include_frame.symbol_table = self.current_frame.symbol_table.clone();
-
-                    let old_frame = std::mem::replace(&mut self.current_frame, include_frame);
-                    self.call_stack.push(old_frame);
-
-                    self.run()?;
-
-                    // Get return value from included file
-                    let return_value = self.current_frame.return_value.clone()
-                        .unwrap_or_else(|| Zval::new_bool(true));
-
-                    // Merge any variable changes back to caller
-                    let included_symbols = self.current_frame.symbol_table.clone();
-
-                    // Restore caller frame
-                    if let Some(caller_frame) = self.call_stack.pop() {
-                        self.current_frame = caller_frame;
-                    }
-
-                    // Merge included file's variable changes back into caller scope
-                    for (k, v) in included_symbols {
-                        if !k.starts_with("__foreach_idx_") {
-                            self.current_frame.symbol_table.insert(k, v);
-                        }
-                    }
-
-                    // Restore script path
-                    self.script_path = old_script_path;
-
-                    // Check for pending exception from included file
-                    if self.current_exception.is_some() {
-                        let handled = self.handle_exception()?;
-                        if !handled {
-                            self.current_frame.pc = self.current_frame.instructions.len();
-                        }
-                        return Ok(());
-                    }
-
+                    let result = self.execute_include(&file_path_raw, type_val, inst.lineno)?;
                     if let Some(result_idx) = inst.result {
-                        self.set_temp(result_idx, return_value);
+                        self.set_temp(result_idx, result);
                     }
                 }
             }
@@ -1292,17 +1145,8 @@ impl ZendVM {
             return Ok(result);
         }
 
-        // User-defined function: try exact name first, then global fallback
-        let func = self.functions.get(name)
-            .or_else(|| {
-                // Global fallback: try unqualified name
-                if name.contains('\\') {
-                    let short_name = name.rsplit('\\').next().unwrap_or(name);
-                    self.functions.get(short_name)
-                } else {
-                    None
-                }
-            })
+        // User-defined function with namespace fallback
+        let func = self.resolve_function(name)
             .ok_or_else(|| RuntimeError::new(format!("Call to undefined function {}()", name), lineno))?
             .clone();
 
@@ -1368,16 +1212,8 @@ impl ZendVM {
             ));
         };
 
-        // Find the class definition: try exact name first, then global fallback
-        let class_entry = self.classes.get(&class_name)
-            .or_else(|| {
-                if class_name.contains('\\') {
-                    let short_name = class_name.rsplit('\\').next().unwrap_or(&class_name);
-                    self.classes.get(short_name)
-                } else {
-                    None
-                }
-            })
+        // Find the class definition with namespace fallback
+        let class_entry = self.resolve_class(&class_name)
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1473,16 +1309,8 @@ impl ZendVM {
     }
 
     fn call_static_method(&mut self, class_name: &str, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
-        // Find the class definition: try exact name first, then global fallback
-        let class_entry = self.classes.get(class_name)
-            .or_else(|| {
-                if class_name.contains('\\') {
-                    let short_name = class_name.rsplit('\\').next().unwrap_or(class_name);
-                    self.classes.get(short_name)
-                } else {
-                    None
-                }
-            })
+        // Find the class definition with namespace fallback
+        let class_entry = self.resolve_class(class_name)
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1678,6 +1506,136 @@ impl ZendVM {
         Ok(called_frame.return_value.unwrap_or_else(|| Zval::new_null()))
     }
 
+    /// Look up an entry in a HashMap, falling back to the unqualified name
+    /// if the fully-qualified name contains a namespace separator (`\`).
+    /// This enables global fallback for built-in classes and functions.
+    fn resolve_class<'a>(&'a self, name: &str) -> Option<&'a ClassEntry> {
+        self.classes.get(name)
+            .or_else(|| {
+                if name.contains('\\') {
+                    let short_name = name.rsplit('\\').next().unwrap_or(name);
+                    self.classes.get(short_name)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// Look up a function entry, falling back to unqualified name for namespace support.
+    fn resolve_function<'a>(&'a self, name: &str) -> Option<&'a FunctionEntry> {
+        self.functions.get(name)
+            .or_else(|| {
+                if name.contains('\\') {
+                    let short_name = name.rsplit('\\').next().unwrap_or(name);
+                    self.functions.get(short_name)
+                } else {
+                    None
+                }
+            })
+    }
+
+    /// Execute an include/require operation: read file, compile, register definitions, and execute.
+    ///
+    /// `type_val` encodes the include variant:
+    /// - `INCLUDE_TYPE_INCLUDE` (0): include
+    /// - `INCLUDE_TYPE_INCLUDE_ONCE` (1): include_once
+    /// - `INCLUDE_TYPE_REQUIRE` (2): require
+    /// - `INCLUDE_TYPE_REQUIRE_ONCE` (3): require_once
+    fn execute_include(&mut self, file_path_raw: &str, type_val: i64, lineno: u32) -> Result<Zval, RuntimeError> {
+        let is_require = type_val == INCLUDE_TYPE_REQUIRE || type_val == INCLUDE_TYPE_REQUIRE_ONCE;
+        let is_once = type_val == INCLUDE_TYPE_INCLUDE_ONCE || type_val == INCLUDE_TYPE_REQUIRE_ONCE;
+
+        let resolved_path = self.resolve_include_path(file_path_raw);
+
+        // For _once variants, skip if already included
+        if is_once && self.included_files.contains(&resolved_path) {
+            return Ok(Zval::new_bool(true));
+        }
+
+        // Read the file
+        let source = match std::fs::read_to_string(&resolved_path) {
+            Ok(source) => source,
+            Err(err) => {
+                if is_require {
+                    return Err(RuntimeError::new(
+                        format!("require(): Failed opening required '{}' (resolved to '{}'): {}",
+                            file_path_raw, resolved_path, err),
+                        lineno,
+                    ));
+                } else {
+                    return Ok(Zval::new_bool(false));
+                }
+            }
+        };
+
+        self.included_files.insert(resolved_path.clone());
+
+        // Compile the included file
+        let compiled = crate::compile_script(&source).map_err(|e| {
+            RuntimeError::new(
+                format!("Error compiling '{}': {}", file_path_raw, e),
+                lineno,
+            )
+        })?;
+
+        // Register definitions into VM's global tables
+        for func in compiled.functions {
+            self.functions.insert(func.name.clone(), func);
+        }
+        for class in compiled.classes {
+            self.classes.insert(class.name.clone(), class);
+        }
+        for closure_data in &compiled.closures {
+            self.closures.push(closure_data.clone());
+        }
+
+        // Execute the included file in a new frame sharing the caller's scope
+        let old_script_path = self.script_path.clone();
+        self.script_path = Some(resolved_path);
+
+        let mut include_frame = ExecutionFrame::new();
+        include_frame.instructions = compiled.instructions;
+        include_frame.constants = compiled.constants;
+        include_frame.exception_table = compiled.exception_table;
+        include_frame.symbol_table = self.current_frame.symbol_table.clone();
+
+        let old_frame = std::mem::replace(&mut self.current_frame, include_frame);
+        self.call_stack.push(old_frame);
+
+        self.run()?;
+
+        let return_value = self.current_frame.return_value.clone()
+            .unwrap_or_else(|| Zval::new_bool(true));
+        let included_symbols = self.current_frame.symbol_table.clone();
+
+        // Restore caller frame
+        if let Some(caller_frame) = self.call_stack.pop() {
+            self.current_frame = caller_frame;
+        }
+
+        // Merge variable changes back, excluding internal foreach variables
+        for (k, v) in included_symbols {
+            if !k.starts_with(FOREACH_INDEX_PREFIX) {
+                self.current_frame.symbol_table.insert(k, v);
+            }
+        }
+
+        self.script_path = old_script_path;
+
+        // Propagate any unhandled exception from included file
+        if self.current_exception.is_some() {
+            let handled = self.handle_exception()?;
+            if !handled {
+                self.current_frame.pc = self.current_frame.instructions.len();
+            }
+        }
+
+        Ok(return_value)
+    }
+
+    /// Resolve an include/require file path relative to the current script directory.
+    /// Absolute paths are returned as-is. Relative paths are resolved from the
+    /// directory of the currently executing script, or from CWD if no script path is set.
     fn resolve_include_path(&self, path: &str) -> String {
         use std::path::{Path, PathBuf};
 

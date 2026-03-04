@@ -1,3 +1,5 @@
+//! PHP type system: Zval (universal value container), ZendArray, and ZendObject implementations.
+
 pub mod zval;
 
 pub use zval::{Zval, ZvalType, ZvalValue};

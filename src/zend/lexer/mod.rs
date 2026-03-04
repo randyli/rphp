@@ -1,3 +1,5 @@
+//! Lexical analysis: tokenizes PHP source code into a stream of tokens.
+
 pub mod token;
 
 pub use token::{Token, TokenType};

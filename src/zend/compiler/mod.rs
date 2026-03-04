@@ -1,3 +1,5 @@
+//! Bytecode compiler: transforms the AST into a linear sequence of opcodes for the VM.
+
 pub mod opcode;
 
 pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, ExceptionTableEntry, CatchTableEntry};
@@ -7,11 +9,14 @@ use crate::zend::ast::*;
 use crate::zend::types::Zval;
 use std::collections::HashMap;
 
+/// Internal variable prefix used by foreach compilation to track iteration index.
+/// This must match the constant in vm.rs that filters these during include scope merging.
+pub const FOREACH_INDEX_PREFIX: &str = "__foreach_idx_";
+
 /// Loop context for tracking break/continue jump targets
 struct LoopContext {
-    continue_target: usize,  // Target position for continue (loop condition or increment)
     break_positions: Vec<usize>,  // Break instruction positions that need patching
-    continue_positions: Vec<usize>,  // Continue instruction positions that need patching (for for loops)
+    continue_positions: Vec<usize>,  // Continue instruction positions that need patching
 }
 
 pub struct Compiler {
@@ -232,9 +237,7 @@ impl Compiler {
 
         // Update JmpZ target
         let else_start = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
-        }
+        self.patch_jump_operand2(jmpz_idx, else_start);
 
         // Compile elseif and else blocks (simplified, multiple elseifs not fully supported yet)
         if let Some(else_stmts) = else_block {
@@ -245,9 +248,7 @@ impl Compiler {
 
         // Update jump-to-end target
         let end_idx = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
-            self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
-        }
+        self.patch_jump_operand1(jmp_end_idx, end_idx);
 
         Ok(())
     }
@@ -261,7 +262,6 @@ impl Compiler {
 
         // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: loop_start,  // continue jumps back to loop start
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -284,24 +284,11 @@ impl Compiler {
 
         // Update JmpZ target
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpz_idx, loop_end);
 
         // Pop loop context, patch all break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-            // Patch continue instructions
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(loop_start));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, loop_start);
         }
 
         Ok(())
@@ -342,9 +329,8 @@ impl Compiler {
                 .with_operand2(Operand::JumpTarget(0)),
         );
 
-        // Push loop context(continue_target will be updated later)
+        // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // Placeholder, will update later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -366,25 +352,11 @@ impl Compiler {
 
         // Update JmpZ target
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpz_idx, loop_end);
 
         // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-
-            // Patch continue instructions - jump to increment position
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, increment_pos);
         }
 
         Ok(())
@@ -401,7 +373,7 @@ impl Compiler {
         let array_tmp = self.compile_expr(array)?;
 
         // Use a real variable for index tracking (not temp)
-        let index_var_name = format!("__foreach_idx_{}", self.temp_counter);
+        let index_var_name = format!("{}{}", FOREACH_INDEX_PREFIX, self.temp_counter);
 
         // Initialize index to 0
         let zero_tmp = self.alloc_temp();
@@ -421,7 +393,6 @@ impl Compiler {
 
         // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // Will update to increment position later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -529,25 +500,11 @@ impl Compiler {
 
         // Update JmpNZ target to exit
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpnz_idx].operand2 {
-            self.instructions[jmpnz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpnz_idx, loop_end);
 
         // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-
-            // Patch continue instructions - jump to increment position
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, increment_pos);
         }
 
         Ok(())
@@ -598,62 +555,8 @@ impl Compiler {
         let resolved_name = self.resolve_name(name);
         let resolved_parent = parent.map(|p| self.resolve_name(p));
 
-        let mut compiled_properties = Vec::new();
-        let mut compiled_methods = Vec::new();
-
-        // Compile properties with default values
-        for prop in properties {
-            let default_value = if let Some(expr) = &prop.default_value {
-                // Create a mini compiler for constant expressions
-                let mut prop_compiler = Compiler::new();
-                let _tmp = prop_compiler.compile_expr(expr)?;
-                // Extract the constant if it's a literal
-                if !prop_compiler.constants.is_empty() {
-                    Some(prop_compiler.constants[0].clone())
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            compiled_properties.push(ClassProperty {
-                name: prop.name.clone(),
-                visibility: prop.visibility,
-                is_static: prop.is_static,
-                default_value,
-            });
-        }
-
-        // Compile methods
-        for method in methods {
-            // Skip abstract methods (they have no body)
-            if method.is_abstract {
-                continue;
-            }
-
-            let mut method_compiler = Compiler::new();
-
-            for stmt in &method.body {
-                method_compiler.compile_statement(stmt)?;
-            }
-
-            // Add implicit return if no explicit return
-            method_compiler.emit(Instruction::new(Opcode::Return));
-
-            // Transfer closures from method compiler to parent compiler
-            self.closures.append(&mut method_compiler.closures);
-
-            compiled_methods.push(ClassMethod {
-                name: method.name.clone(),
-                visibility: method.visibility,
-                is_static: method.is_static,
-                params: method.params.iter().map(|p| p.name.clone()).collect(),
-                instructions: method_compiler.instructions,
-                constants: method_compiler.constants,
-                exception_table: method_compiler.exception_table,
-            });
-        }
+        let mut compiled_properties = self.compile_properties(properties)?;
+        let mut compiled_methods = self.compile_methods(methods)?;
 
         // Flatten trait methods and properties into this class
         for trait_name in traits {
@@ -729,54 +632,8 @@ impl Compiler {
     ) -> Result<(), CompileError> {
         let resolved_name = self.resolve_name(name);
 
-        let mut compiled_properties = Vec::new();
-        let mut compiled_methods = Vec::new();
-
-        // Compile properties (same as compile_class)
-        for prop in properties {
-            let default_value = if let Some(expr) = &prop.default_value {
-                let mut prop_compiler = Compiler::new();
-                let _tmp = prop_compiler.compile_expr(expr)?;
-                if !prop_compiler.constants.is_empty() {
-                    Some(prop_compiler.constants[0].clone())
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-
-            compiled_properties.push(ClassProperty {
-                name: prop.name.clone(),
-                visibility: prop.visibility,
-                is_static: prop.is_static,
-                default_value,
-            });
-        }
-
-        // Compile methods (same as compile_class)
-        for method in methods {
-            if method.is_abstract {
-                continue;
-            }
-
-            let mut method_compiler = Compiler::new();
-            for stmt in &method.body {
-                method_compiler.compile_statement(stmt)?;
-            }
-            method_compiler.emit(Instruction::new(Opcode::Return));
-            self.closures.append(&mut method_compiler.closures);
-
-            compiled_methods.push(ClassMethod {
-                name: method.name.clone(),
-                visibility: method.visibility,
-                is_static: method.is_static,
-                params: method.params.iter().map(|p| p.name.clone()).collect(),
-                instructions: method_compiler.instructions,
-                constants: method_compiler.constants,
-                exception_table: method_compiler.exception_table,
-            });
-        }
+        let compiled_properties = self.compile_properties(properties)?;
+        let compiled_methods = self.compile_methods(methods)?;
 
         let class_entry = ClassEntry {
             name: resolved_name,
@@ -865,9 +722,7 @@ impl Compiler {
         for jmp_pos in jmp_to_end_positions {
             // If there's a finally block, jump to finally first; otherwise jump to end
             let target = finally_start.unwrap_or(end_pos);
-            if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_pos].operand1 {
-                self.instructions[jmp_pos].operand1 = Some(Operand::JumpTarget(target));
-            }
+            self.patch_jump_operand1(jmp_pos, target);
         }
 
         // Add exception table entry
@@ -1074,9 +929,7 @@ impl Compiler {
 
                 // Else branch
                 let else_start = self.instructions.len();
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-                    self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
-                }
+                self.patch_jump_operand2(jmpz_idx, else_start);
 
                 let else_tmp = self.compile_expr(else_expr)?;
                 self.emit(
@@ -1086,9 +939,7 @@ impl Compiler {
                 );
 
                 let end_idx = self.instructions.len();
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
-                    self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
-                }
+                self.patch_jump_operand1(jmp_end_idx, end_idx);
 
                 Ok(result_tmp)
             }
@@ -1392,6 +1243,79 @@ impl Compiler {
     fn add_constant(&mut self, value: Zval) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
+    }
+
+    /// Patch a jump target in operand1 of an already-emitted instruction.
+    fn patch_jump_operand1(&mut self, instruction_idx: usize, target: usize) {
+        self.instructions[instruction_idx].operand1 = Some(Operand::JumpTarget(target));
+    }
+
+    /// Patch a jump target in operand2 of an already-emitted instruction.
+    fn patch_jump_operand2(&mut self, instruction_idx: usize, target: usize) {
+        self.instructions[instruction_idx].operand2 = Some(Operand::JumpTarget(target));
+    }
+
+    /// Patch all break/continue positions from a loop context.
+    /// `break_target` is where break jumps to (loop end).
+    /// `continue_target` is where continue jumps to (loop start or increment).
+    fn patch_loop_jumps(&mut self, loop_ctx: LoopContext, break_target: usize, continue_target: usize) {
+        for pos in loop_ctx.break_positions {
+            self.patch_jump_operand1(pos, break_target);
+        }
+        for pos in loop_ctx.continue_positions {
+            self.patch_jump_operand1(pos, continue_target);
+        }
+    }
+
+    /// Compile a list of properties with default values into ClassProperty entries.
+    fn compile_properties(&mut self, properties: &[Property]) -> Result<Vec<ClassProperty>, CompileError> {
+        let mut compiled = Vec::new();
+        for prop in properties {
+            let default_value = if let Some(expr) = &prop.default_value {
+                let mut prop_compiler = Compiler::new();
+                let _tmp = prop_compiler.compile_expr(expr)?;
+                if !prop_compiler.constants.is_empty() {
+                    Some(prop_compiler.constants[0].clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            compiled.push(ClassProperty {
+                name: prop.name.clone(),
+                visibility: prop.visibility,
+                is_static: prop.is_static,
+                default_value,
+            });
+        }
+        Ok(compiled)
+    }
+
+    /// Compile a list of methods into ClassMethod entries.
+    fn compile_methods(&mut self, methods: &[Method]) -> Result<Vec<ClassMethod>, CompileError> {
+        let mut compiled = Vec::new();
+        for method in methods {
+            if method.is_abstract {
+                continue;
+            }
+            let mut method_compiler = Compiler::new();
+            for stmt in &method.body {
+                method_compiler.compile_statement(stmt)?;
+            }
+            method_compiler.emit(Instruction::new(Opcode::Return));
+            self.closures.append(&mut method_compiler.closures);
+            compiled.push(ClassMethod {
+                name: method.name.clone(),
+                visibility: method.visibility,
+                is_static: method.is_static,
+                params: method.params.iter().map(|p| p.name.clone()).collect(),
+                instructions: method_compiler.instructions,
+                constants: method_compiler.constants,
+                exception_table: method_compiler.exception_table,
+            });
+        }
+        Ok(compiled)
     }
 }
 
