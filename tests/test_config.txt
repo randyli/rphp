@@ -124,3 +124,11 @@
 58_exception_hierarchy.php:custom errorspecific
 59_exception_multicatch.php:TypeErrorvalue error
 60_exception_rethrow.php:deep errorrethrown
+
+# =============================================================================
+# Traits (Tests 61-64)
+# =============================================================================
+# Trait declarations, usage, multiple traits, and property support
+
+61_trait_basic.php:Hello
+62_trait_multiple.php:saywalk
