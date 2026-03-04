@@ -611,6 +611,7 @@ impl Compiler {
             parent: parent.map(|p| p.to_string()),
             interfaces: interfaces.to_vec(),
             is_abstract,
+            is_trait: false,
             properties: compiled_properties,
             methods: compiled_methods,
         };
@@ -632,6 +633,7 @@ impl Compiler {
             parent: None,
             interfaces: extends.to_vec(), // Store parent interfaces in interfaces field
             is_abstract: true,
+            is_trait: false,
             properties: Vec::new(),
             methods: Vec::new(), // Interface methods have no implementation
         };

@@ -187,6 +187,7 @@ pub struct ClassEntry {
     pub parent: Option<String>,  // Parent class name
     pub interfaces: Vec<String>, // Implemented interfaces
     pub is_abstract: bool,       // Whether this is an abstract class
+    pub is_trait: bool,           // Whether this is a trait
     pub properties: Vec<ClassProperty>,
     pub methods: Vec<ClassMethod>,
 }

@@ -111,6 +111,7 @@ impl ZendVM {
             parent: None,
             interfaces: Vec::new(),
             is_abstract: false,
+            is_trait: false,
             properties: vec![
                 ClassProperty {
                     name: "message".to_string(),
@@ -644,6 +645,14 @@ impl ZendVM {
                         if class_entry.is_abstract {
                             return Err(RuntimeError::new(
                                 format!("Cannot instantiate abstract class '{}'", class_name),
+                                inst.lineno
+                            ));
+                        }
+
+                        // Check if class is a trait
+                        if class_entry.is_trait {
+                            return Err(RuntimeError::new(
+                                format!("Cannot instantiate trait '{}'", class_name),
                                 inst.lineno
                             ));
                         }
