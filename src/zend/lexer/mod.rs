@@ -234,6 +234,10 @@ impl Lexer {
                 self.skip_line_comment();
                 return self.next_token();
             }
+            '\\' => {
+                self.advance();
+                TokenType::Backslash
+            }
             _ => return Err(LexerError::UnexpectedChar(ch)),
         };
 
@@ -400,6 +404,11 @@ impl Lexer {
             "fn" => TokenType::Fn,
             "use" => TokenType::Use,
             "trait" => TokenType::Trait,
+            "include" => TokenType::Include,
+            "include_once" => TokenType::IncludeOnce,
+            "require" => TokenType::Require,
+            "require_once" => TokenType::RequireOnce,
+            "namespace" => TokenType::Namespace,
             // Type keywords
             "int" => TokenType::Int,
             "float" => TokenType::Float,

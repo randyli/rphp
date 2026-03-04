@@ -41,6 +41,12 @@ pub enum TokenType {
     Fn,           // fn (arrow function keyword)
     Use,          // use (closure variable capture)
     Trait,        // trait keyword
+    Include,      // include
+    IncludeOnce,  // include_once
+    Require,      // require
+    RequireOnce,  // require_once
+    Namespace,    // namespace keyword
+    Backslash,    // \ namespace separator
 
     // Type keywords
     Int,
