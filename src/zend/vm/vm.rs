@@ -651,8 +651,19 @@ impl ZendVM {
                     let class_name_zval = self.current_frame.constants[*class_name_idx].clone();
                     let class_name = class_name_zval.to_string();
 
-                    // Find class definition
-                    if let Some(class_entry) = self.classes.get(&class_name).cloned() {
+                    // Find class definition: try exact name first, then global fallback
+                    let class_entry = self.classes.get(&class_name)
+                        .or_else(|| {
+                            if class_name.contains('\\') {
+                                let short_name = class_name.rsplit('\\').next().unwrap_or(&class_name);
+                                self.classes.get(short_name)
+                            } else {
+                                None
+                            }
+                        })
+                        .cloned();
+
+                    if let Some(class_entry) = class_entry {
                         // Check if class is abstract
                         if class_entry.is_abstract {
                             return Err(RuntimeError::new(
@@ -1281,10 +1292,17 @@ impl ZendVM {
             return Ok(result);
         }
 
-        // User-defined function
-        let func = self
-            .functions
-            .get(name)
+        // User-defined function: try exact name first, then global fallback
+        let func = self.functions.get(name)
+            .or_else(|| {
+                // Global fallback: try unqualified name
+                if name.contains('\\') {
+                    let short_name = name.rsplit('\\').next().unwrap_or(name);
+                    self.functions.get(short_name)
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| RuntimeError::new(format!("Call to undefined function {}()", name), lineno))?
             .clone();
 
@@ -1350,8 +1368,16 @@ impl ZendVM {
             ));
         };
 
-        // Find the class definition
+        // Find the class definition: try exact name first, then global fallback
         let class_entry = self.classes.get(&class_name)
+            .or_else(|| {
+                if class_name.contains('\\') {
+                    let short_name = class_name.rsplit('\\').next().unwrap_or(&class_name);
+                    self.classes.get(short_name)
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1447,8 +1473,16 @@ impl ZendVM {
     }
 
     fn call_static_method(&mut self, class_name: &str, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
-        // Find the class definition
+        // Find the class definition: try exact name first, then global fallback
         let class_entry = self.classes.get(class_name)
+            .or_else(|| {
+                if class_name.contains('\\') {
+                    let short_name = class_name.rsplit('\\').next().unwrap_or(class_name);
+                    self.classes.get(short_name)
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1679,6 +1713,14 @@ impl ZendVM {
         // First, try to call pure builtin functions from the builtins module
         if let Some(result) = builtins::call_builtin(name, args.clone(), lineno)? {
             return Ok(Some(result));
+        }
+
+        // Try global fallback for namespaced names
+        if name.contains('\\') {
+            let short_name = name.rsplit('\\').next().unwrap_or(name);
+            if let Some(result) = builtins::call_builtin(short_name, args.clone(), lineno)? {
+                return Ok(Some(result));
+            }
         }
 
         // Handle callback-based array functions that need access to self.call_user_function
