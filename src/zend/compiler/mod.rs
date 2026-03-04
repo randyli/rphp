@@ -107,8 +107,8 @@ impl Compiler {
             StatementKind::Foreach { array, key, value, body } => {
                 self.compile_foreach(array, key.as_deref(), value, body)?;
             }
-            StatementKind::Class { name, parent, interfaces, is_abstract, properties, methods } => {
-                self.compile_class(name, parent.as_deref(), interfaces, *is_abstract, properties, methods)?;
+            StatementKind::Class { name, parent, interfaces, is_abstract, traits, properties, methods } => {
+                self.compile_class(name, parent.as_deref(), interfaces, *is_abstract, traits, properties, methods)?;
             }
             StatementKind::Interface { name, extends, methods } => {
                 self.compile_interface(name, extends, methods)?;
@@ -152,6 +152,9 @@ impl Compiler {
                     Instruction::new(Opcode::Throw)
                         .with_operand1(Operand::Tmp(tmp)),
                 );
+            }
+            StatementKind::Trait { name, properties, methods } => {
+                self.compile_trait(name, properties, methods)?;
             }
         }
         Ok(())
@@ -542,6 +545,7 @@ impl Compiler {
         parent: Option<&str>,
         interfaces: &[String],
         is_abstract: bool,
+        traits: &[String],
         properties: &[Property],
         methods: &[Method],
     ) -> Result<(), CompileError> {
@@ -633,6 +637,17 @@ impl Compiler {
         };
 
         self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_trait(
+        &mut self,
+        name: &str,
+        _properties: &[Property],
+        _methods: &[Method],
+    ) -> Result<(), CompileError> {
+        // TODO: implement in Task 3
+        let _ = name;
         Ok(())
     }
 
@@ -1342,6 +1357,9 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         }
         StatementKind::Class { .. } => {
             // Don't recurse into class definitions
+        }
+        StatementKind::Interface { .. } | StatementKind::Trait { .. } => {
+            // Don't recurse into interface/trait definitions
         }
         StatementKind::TryCatch { try_block, catches, finally_block } => {
             for s in try_block {

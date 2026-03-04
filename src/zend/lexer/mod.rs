@@ -399,6 +399,7 @@ impl Lexer {
             "throw" => TokenType::Throw,
             "fn" => TokenType::Fn,
             "use" => TokenType::Use,
+            "trait" => TokenType::Trait,
             // Type keywords
             "int" => TokenType::Int,
             "float" => TokenType::Float,

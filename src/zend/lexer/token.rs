@@ -40,6 +40,7 @@ pub enum TokenType {
     Throw,        // throw keyword
     Fn,           // fn (arrow function keyword)
     Use,          // use (closure variable capture)
+    Trait,        // trait keyword
 
     // Type keywords
     Int,

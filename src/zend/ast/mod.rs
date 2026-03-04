@@ -51,6 +51,7 @@ pub enum StatementKind {
         parent: Option<String>,  // Parent class name
         interfaces: Vec<String>, // Implemented interfaces
         is_abstract: bool,       // Whether this is an abstract class
+        traits: Vec<String>,     // Used trait names
         properties: Vec<Property>,
         methods: Vec<Method>,
     },
@@ -58,6 +59,11 @@ pub enum StatementKind {
         name: String,
         extends: Vec<String>,    // Parent interfaces
         methods: Vec<InterfaceMethod>,
+    },
+    Trait {
+        name: String,
+        properties: Vec<Property>,
+        methods: Vec<Method>,
     },
 }
 
