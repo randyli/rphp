@@ -5,6 +5,7 @@ pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, Functio
 use crate::error::CompileError;
 use crate::zend::ast::*;
 use crate::zend::types::Zval;
+use std::collections::HashMap;
 
 /// Loop context for tracking break/continue jump targets
 struct LoopContext {
@@ -23,6 +24,8 @@ pub struct Compiler {
     temp_counter: u32,
     current_line: u32,
     loop_stack: Vec<LoopContext>,  // Loop stack for nested loop support
+    current_namespace: Option<String>,  // Current namespace context
+    use_imports: HashMap<String, String>,  // Short name -> FQN mapping
 }
 
 impl Compiler {
@@ -37,6 +40,8 @@ impl Compiler {
             temp_counter: 0,
             current_line: 1,
             loop_stack: Vec::new(),
+            current_namespace: None,
+            use_imports: HashMap::new(),
         }
     }
 
@@ -53,6 +58,35 @@ impl Compiler {
             closures: self.closures.clone(),
             exception_table: self.exception_table.clone(),
         })
+    }
+
+    /// Resolve a class/function name using namespace context and use imports.
+    /// If the name starts with \, it's absolute. Otherwise:
+    /// 1. Check use imports for the short name
+    /// 2. Prepend current namespace
+    fn resolve_name(&self, name: &str) -> String {
+        // Absolute name (starts with \)
+        if name.starts_with('\\') {
+            return name[1..].to_string();
+        }
+
+        // Check use imports (match first segment)
+        let first_segment = name.split('\\').next().unwrap_or(name);
+        if let Some(fqn) = self.use_imports.get(first_segment) {
+            if name.contains('\\') {
+                // e.g., name = "User\Sub" and import maps "User" -> "App\Models\User"
+                let rest = &name[first_segment.len()..];
+                return format!("{}{}", fqn, rest);
+            }
+            return fqn.clone();
+        }
+
+        // Prepend current namespace
+        if let Some(ref ns) = self.current_namespace {
+            format!("{}\\{}", ns, name)
+        } else {
+            name.to_string()
+        }
     }
 
     fn compile_statement(&mut self, stmt: &Statement) -> Result<(), CompileError> {
@@ -156,11 +190,15 @@ impl Compiler {
             StatementKind::Trait { name, properties, methods } => {
                 self.compile_trait(name, properties, methods)?;
             }
-            StatementKind::NamespaceDecl { .. } => {
-                // Will be implemented in namespace task
+            StatementKind::NamespaceDecl { name } => {
+                self.current_namespace = Some(name.clone());
             }
-            StatementKind::UseImport { .. } => {
-                // Will be implemented in namespace task
+            StatementKind::UseImport { fqn, alias } => {
+                // Extract short name from FQN: "App\Models\User" -> "User"
+                let short_name = alias.clone().unwrap_or_else(|| {
+                    fqn.split('\\').last().unwrap_or(fqn).to_string()
+                });
+                self.use_imports.insert(short_name, fqn.clone());
             }
         }
         Ok(())
@@ -521,6 +559,8 @@ impl Compiler {
         params: &[Parameter],
         body: &[Statement],
     ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
         let mut func_compiler = Compiler::new();
 
         for stmt in body {
@@ -534,7 +574,7 @@ impl Compiler {
         self.closures.append(&mut func_compiler.closures);
 
         let func_entry = FunctionEntry {
-            name: name.to_string(),
+            name: resolved_name,
             params: params.iter().map(|p| p.name.clone()).collect(),
             instructions: func_compiler.instructions,
             constants: func_compiler.constants,
@@ -555,6 +595,9 @@ impl Compiler {
         properties: &[Property],
         methods: &[Method],
     ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+        let resolved_parent = parent.map(|p| self.resolve_name(p));
+
         let mut compiled_properties = Vec::new();
         let mut compiled_methods = Vec::new();
 
@@ -641,8 +684,8 @@ impl Compiler {
         }
 
         let class_entry = ClassEntry {
-            name: name.to_string(),
-            parent: parent.map(|p| p.to_string()),
+            name: resolved_name,
+            parent: resolved_parent,
             interfaces: interfaces.to_vec(),
             is_abstract,
             is_trait: false,
@@ -660,10 +703,12 @@ impl Compiler {
         extends: &[String],
         _methods: &[InterfaceMethod],
     ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
         // Interfaces are compiled as abstract classes with all methods abstract
         // For now, we store interface information in the class table
         let class_entry = ClassEntry {
-            name: name.to_string(),
+            name: resolved_name,
             parent: None,
             interfaces: extends.to_vec(), // Store parent interfaces in interfaces field
             is_abstract: true,
@@ -682,6 +727,8 @@ impl Compiler {
         properties: &[Property],
         methods: &[Method],
     ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
         let mut compiled_properties = Vec::new();
         let mut compiled_methods = Vec::new();
 
@@ -732,7 +779,7 @@ impl Compiler {
         }
 
         let class_entry = ClassEntry {
-            name: name.to_string(),
+            name: resolved_name,
             parent: None,
             interfaces: Vec::new(),
             is_abstract: false,
@@ -979,9 +1026,12 @@ impl Compiler {
                 }
             }
             ExprKind::Call { callee, args } => {
+                // Resolve function name with namespace
+                let resolved_callee = self.resolve_name(callee);
+
                 // Initialize function call
                 self.emit(
-                    Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(callee.clone())),
+                    Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(resolved_callee)),
                 );
 
                 // Pass arguments
@@ -1090,9 +1140,12 @@ impl Compiler {
                 Ok(result_tmp)
             }
             ExprKind::New { class_name, args } => {
+                // Resolve class name with namespace
+                let resolved_class = self.resolve_name(class_name);
+
                 // Create new object first
                 let result_tmp = self.alloc_temp();
-                let class_name_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let class_name_idx = self.add_constant(Zval::new_string(resolved_class));
 
                 self.emit(
                     Instruction::new(Opcode::NewObject)
@@ -1176,7 +1229,13 @@ impl Compiler {
             }
             ExprKind::StaticPropertyAccess { class_name, property } => {
                 // Static property access: ClassName::$property or self::$property
-                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                // Don't resolve "self" or "parent" - they're special keywords
+                let resolved_class = if class_name == "self" || class_name == "parent" {
+                    class_name.clone()
+                } else {
+                    self.resolve_name(class_name)
+                };
+                let class_idx = self.add_constant(Zval::new_string(resolved_class));
                 let property_idx = self.add_constant(Zval::new_string(property.clone()));
                 let result_tmp = self.alloc_temp();
 
@@ -1191,7 +1250,13 @@ impl Compiler {
             }
             ExprKind::StaticMethodCall { class_name, method, args } => {
                 // Static method call: ClassName::method() or self::method()
-                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                // Don't resolve "self" or "parent" - they're special keywords
+                let resolved_class = if class_name == "self" || class_name == "parent" {
+                    class_name.clone()
+                } else {
+                    self.resolve_name(class_name)
+                };
+                let class_idx = self.add_constant(Zval::new_string(resolved_class));
                 let method_idx = self.add_constant(Zval::new_string(method.clone()));
 
                 // Initialize static method call
