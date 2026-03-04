@@ -64,6 +64,8 @@ impl Parser {
             }
             TokenType::Try => self.parse_try_catch_statement(),
             TokenType::Throw => self.parse_throw_statement(),
+            TokenType::Namespace => self.parse_namespace_declaration(),
+            TokenType::Use => self.parse_use_import_statement(),
             TokenType::Include | TokenType::IncludeOnce |
             TokenType::Require | TokenType::RequireOnce => self.parse_expression_statement(),
             _ => self.parse_expression_statement(),
@@ -2144,5 +2146,85 @@ impl Parser {
             line,
             column,
         })
+    }
+
+    fn parse_namespace_declaration(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'namespace'
+
+        // Parse qualified name: Foo\Bar\Baz
+        let name = self.parse_qualified_name()?;
+
+        self.consume(&TokenType::Semicolon, "Expected ';' after namespace declaration")?;
+
+        Ok(Statement {
+            kind: StatementKind::NamespaceDecl { name },
+            line,
+            column,
+        })
+    }
+
+    fn parse_use_import_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'use'
+
+        // Parse the fully qualified name
+        let fqn = self.parse_qualified_name()?;
+
+        // Check for 'as Alias'
+        let alias = if self.check(&TokenType::As) {
+            self.advance(); // consume 'as'
+            if let TokenType::Identifier(alias_name) = &self.current_token().token_type.clone() {
+                let a = alias_name.clone();
+                self.advance();
+                Some(a)
+            } else {
+                return Err(self.error("Expected alias name after 'as'"));
+            }
+        } else {
+            None
+        };
+
+        self.consume(&TokenType::Semicolon, "Expected ';' after use statement")?;
+
+        Ok(Statement {
+            kind: StatementKind::UseImport { fqn, alias },
+            line,
+            column,
+        })
+    }
+
+    fn parse_qualified_name(&mut self) -> Result<String, ParseError> {
+        let mut name = String::new();
+
+        // Optional leading backslash for absolute names
+        if self.check(&TokenType::Backslash) {
+            name.push('\\');
+            self.advance();
+        }
+
+        // First identifier
+        if let TokenType::Identifier(ident) = &self.current_token().token_type.clone() {
+            name.push_str(ident);
+            self.advance();
+        } else {
+            return Err(self.error("Expected namespace name"));
+        }
+
+        // Subsequent \Identifier segments
+        while self.check(&TokenType::Backslash) {
+            self.advance(); // consume '\'
+            name.push('\\');
+            if let TokenType::Identifier(ident) = &self.current_token().token_type.clone() {
+                name.push_str(ident);
+                self.advance();
+            } else {
+                return Err(self.error("Expected identifier after '\\'"));
+            }
+        }
+
+        Ok(name)
     }
 }
