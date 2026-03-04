@@ -68,6 +68,10 @@ impl Parser {
             TokenType::Throw => self.parse_throw_statement(),
             TokenType::Namespace => self.parse_namespace_declaration(),
             TokenType::Use => self.parse_use_import_statement(),
+            TokenType::Switch => self.parse_switch_statement(),
+            TokenType::Do => self.parse_do_while_statement(),
+            TokenType::Const => self.parse_const_declaration(),
+            TokenType::Global => self.parse_global_statement(),
             TokenType::Include | TokenType::IncludeOnce |
             TokenType::Require | TokenType::RequireOnce => self.parse_expression_statement(),
             _ => self.parse_expression_statement(),
@@ -155,11 +159,18 @@ impl Parser {
         self.advance(); // consume 'for'
         self.consume(&TokenType::OpenParen, "Expected '(' after 'for'")?;
 
-        let init = if self.match_token(&TokenType::Semicolon) {
-            None
-        } else {
-            Some(Box::new(self.parse_expression()?))
-        };
+        // Parse init expressions (comma-separated)
+        let mut init = Vec::new();
+        if !self.match_token(&TokenType::Semicolon) {
+            loop {
+                init.push(self.parse_expression()?);
+                if self.match_token(&TokenType::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
         self.consume(&TokenType::Semicolon, "Expected ';' after for init")?;
 
         let condition = if self.match_token(&TokenType::Semicolon) {
@@ -169,11 +180,18 @@ impl Parser {
         };
         self.consume(&TokenType::Semicolon, "Expected ';' after for condition")?;
 
-        let increment = if self.match_token(&TokenType::CloseParen) {
-            None
-        } else {
-            Some(Box::new(self.parse_expression()?))
-        };
+        // Parse increment expressions (comma-separated)
+        let mut increment = Vec::new();
+        if !self.match_token(&TokenType::CloseParen) {
+            loop {
+                increment.push(self.parse_expression()?);
+                if self.match_token(&TokenType::Comma) {
+                    self.advance();
+                } else {
+                    break;
+                }
+            }
+        }
         self.consume(&TokenType::CloseParen, "Expected ')' after for clauses")?;
 
         let body = self.parse_block()?;
@@ -477,10 +495,74 @@ impl Parser {
             let column = expr.column;
             self.advance();
             let value = self.parse_assignment()?;
+
+            // Convert [$a, $b] = $arr short syntax to List destructuring
+            let target = if let ExprKind::ArrayLiteral { elements } = &expr.kind {
+                // Check if all elements are simple values (variables)
+                let mut variables: Vec<Option<Box<Expr>>> = Vec::new();
+                let mut is_list = true;
+                for elem in elements {
+                    match elem {
+                        ArrayElement::Value(e) => {
+                            variables.push(Some(Box::new(e.clone())));
+                        }
+                        ArrayElement::KeyValue { .. } => {
+                            is_list = false;
+                            break;
+                        }
+                    }
+                }
+                if is_list {
+                    Box::new(Expr {
+                        kind: ExprKind::List { variables },
+                        line,
+                        column,
+                    })
+                } else {
+                    Box::new(expr)
+                }
+            } else {
+                Box::new(expr)
+            };
+
             return Ok(Expr {
                 kind: ExprKind::Assign {
-                    target: Box::new(expr),
+                    target,
                     value: Box::new(value),
+                },
+                line,
+                column,
+            });
+        }
+
+        // Compound assignment operators: desugar $x += 1 to $x = $x + 1
+        let compound_op = match &self.current_token().token_type {
+            TokenType::PlusAssign => Some(BinaryOp::Add),
+            TokenType::MinusAssign => Some(BinaryOp::Sub),
+            TokenType::MulAssign => Some(BinaryOp::Mul),
+            TokenType::DivAssign => Some(BinaryOp::Div),
+            TokenType::ModAssign => Some(BinaryOp::Mod),
+            TokenType::ConcatAssign => Some(BinaryOp::Concat),
+            _ => None,
+        };
+
+        if let Some(op) = compound_op {
+            let line = expr.line;
+            let column = expr.column;
+            self.advance();
+            let rhs = self.parse_assignment()?;
+            return Ok(Expr {
+                kind: ExprKind::Assign {
+                    target: Box::new(expr.clone()),
+                    value: Box::new(Expr {
+                        kind: ExprKind::Binary {
+                            left: Box::new(expr),
+                            op,
+                            right: Box::new(rhs),
+                        },
+                        line,
+                        column,
+                    }),
                 },
                 line,
                 column,
@@ -491,7 +573,7 @@ impl Parser {
     }
 
     fn parse_ternary(&mut self) -> Result<Expr, ParseError> {
-        let mut expr = self.parse_logical_or()?;
+        let mut expr = self.parse_null_coalesce()?;
 
         if self.match_token(&TokenType::Question) {
             let line = expr.line;
@@ -512,6 +594,27 @@ impl Parser {
         }
 
         Ok(expr)
+    }
+
+    fn parse_null_coalesce(&mut self) -> Result<Expr, ParseError> {
+        let mut left = self.parse_logical_or()?;
+
+        while self.match_token(&TokenType::NullCoalesce) {
+            let line = left.line;
+            let column = left.column;
+            self.advance();
+            let right = self.parse_logical_or()?;
+            left = Expr {
+                kind: ExprKind::NullCoalesce {
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                line,
+                column,
+            };
+        }
+
+        Ok(left)
     }
 
     fn parse_logical_or(&mut self) -> Result<Expr, ParseError> {
@@ -596,6 +699,30 @@ impl Parser {
                 TokenType::Gt => BinaryOp::Gt,
                 TokenType::Le => BinaryOp::Le,
                 TokenType::Ge => BinaryOp::Ge,
+                TokenType::Spaceship => BinaryOp::Spaceship,
+                TokenType::Instanceof => {
+                    // instanceof is parsed here: $obj instanceof ClassName
+                    let line = left.line;
+                    let column = left.column;
+                    self.advance();
+                    let class_name = match &self.current_token().token_type {
+                        TokenType::Identifier(name) => {
+                            let name = name.clone();
+                            self.advance();
+                            name
+                        }
+                        _ => return Err(self.error("Expected class name after 'instanceof'")),
+                    };
+                    left = Expr {
+                        kind: ExprKind::Instanceof {
+                            expr: Box::new(left),
+                            class_name,
+                        },
+                        line,
+                        column,
+                    };
+                    continue;
+                }
                 _ => break,
             };
             let line = left.line;
@@ -694,6 +821,65 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        // Handle type casts: (int), (string), (float), (bool), (array)
+        if self.match_token(&TokenType::OpenParen) {
+            let cast_type = match &self.peek_token().token_type {
+                TokenType::Int => Some(CastType::Int),
+                TokenType::Float => Some(CastType::Float),
+                TokenType::String_ => Some(CastType::String),
+                TokenType::Bool => Some(CastType::Bool),
+                TokenType::Array_ => Some(CastType::Array),
+                _ => None,
+            };
+
+            if let Some(target_type) = cast_type {
+                // Check if followed by close paren
+                if self.peek_token_at(2).map_or(false, |t| matches!(t.token_type, TokenType::CloseParen)) {
+                    let line = self.current_token().line as u32;
+                    let column = self.current_token().column as u32;
+                    self.advance(); // consume '('
+                    self.advance(); // consume type keyword
+                    self.advance(); // consume ')'
+                    let expr = self.parse_unary()?;
+                    return Ok(Expr {
+                        kind: ExprKind::Cast {
+                            target_type,
+                            expr: Box::new(expr),
+                        },
+                        line,
+                        column,
+                    });
+                }
+            }
+        }
+
+        // Handle prefix ++/--
+        match &self.current_token().token_type {
+            TokenType::Inc => {
+                let line = self.current_token().line as u32;
+                let column = self.current_token().column as u32;
+                self.advance();
+                let operand = self.parse_unary()?;
+                return Ok(Expr {
+                    kind: ExprKind::PreIncrement(Box::new(operand)),
+                    line,
+                    column,
+                });
+            }
+            TokenType::Dec => {
+                let line = self.current_token().line as u32;
+                let column = self.current_token().column as u32;
+                self.advance();
+                let operand = self.parse_unary()?;
+                return Ok(Expr {
+                    kind: ExprKind::PreDecrement(Box::new(operand)),
+                    line,
+                    column,
+                });
+            }
+            _ => {}
+        }
+
         let op = match &self.current_token().token_type {
             TokenType::Not => UnaryOp::Not,
             TokenType::Minus => UnaryOp::Minus,
@@ -749,20 +935,32 @@ impl Parser {
                     }
                 }
                 TokenType::OpenBracket => {
-                    // Array access $arr[index]
+                    // Array access $arr[index] or array append $arr[]
                     let line = expr.line;
                     let column = expr.column;
                     self.advance();
-                    let index = self.parse_expression()?;
-                    self.consume(&TokenType::CloseBracket, "Expected ']' after array index")?;
-                    expr = Expr {
-                        kind: ExprKind::ArrayAccess {
-                            array: Box::new(expr),
-                            index: Box::new(index),
-                        },
-                        line,
-                        column,
-                    };
+                    if self.match_token(&TokenType::CloseBracket) {
+                        // $arr[] — array append marker
+                        self.advance();
+                        expr = Expr {
+                            kind: ExprKind::ArrayAppend {
+                                array: Box::new(expr),
+                            },
+                            line,
+                            column,
+                        };
+                    } else {
+                        let index = self.parse_expression()?;
+                        self.consume(&TokenType::CloseBracket, "Expected ']' after array index")?;
+                        expr = Expr {
+                            kind: ExprKind::ArrayAccess {
+                                array: Box::new(expr),
+                                index: Box::new(index),
+                            },
+                            line,
+                            column,
+                        };
+                    }
                 }
                 TokenType::ObjectOperator => {
                     // Object property access or method call: $obj->property or $obj->method()
@@ -904,6 +1102,28 @@ impl Parser {
                         };
                     }
                 }
+                TokenType::Inc => {
+                    // Postfix increment: $x++
+                    let line = expr.line;
+                    let column = expr.column;
+                    self.advance();
+                    expr = Expr {
+                        kind: ExprKind::PostIncrement(Box::new(expr)),
+                        line,
+                        column,
+                    };
+                }
+                TokenType::Dec => {
+                    // Postfix decrement: $x--
+                    let line = expr.line;
+                    let column = expr.column;
+                    self.advance();
+                    expr = Expr {
+                        kind: ExprKind::PostDecrement(Box::new(expr)),
+                        line,
+                        column,
+                    };
+                }
                 _ => break,
             }
         }
@@ -987,6 +1207,41 @@ impl Parser {
                     column,
                 })
             }
+            TokenType::InterpolatedString(parts) => {
+                let parts = parts.clone();
+                self.advance();
+                // Build a chain of Concat binary expressions
+                let mut exprs: Vec<Expr> = Vec::new();
+                for (is_var, content) in &parts {
+                    if *is_var {
+                        exprs.push(Expr {
+                            kind: ExprKind::Variable(content.clone()),
+                            line,
+                            column,
+                        });
+                    } else {
+                        exprs.push(Expr {
+                            kind: ExprKind::Literal(Literal::String(content.clone())),
+                            line,
+                            column,
+                        });
+                    }
+                }
+                // Fold into concat chain: a . b . c
+                let mut result = exprs.remove(0);
+                for expr in exprs {
+                    result = Expr {
+                        kind: ExprKind::Binary {
+                            left: Box::new(result),
+                            op: BinaryOp::Concat,
+                            right: Box::new(expr),
+                        },
+                        line,
+                        column,
+                    };
+                }
+                Ok(result)
+            }
             TokenType::Variable(name) => {
                 let var_name = name.clone();
                 self.advance();
@@ -1007,6 +1262,91 @@ impl Parser {
             }
             TokenType::Identifier(name) => {
                 let ident = name.clone();
+
+                // Handle language constructs that look like function calls
+                if ident == "isset" {
+                    self.advance(); // consume 'isset'
+                    self.consume(&TokenType::OpenParen, "Expected '(' after 'isset'")?;
+                    let mut args = Vec::new();
+                    loop {
+                        args.push(self.parse_expression()?);
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                    self.consume(&TokenType::CloseParen, "Expected ')' after isset args")?;
+                    return Ok(Expr {
+                        kind: ExprKind::Isset { args },
+                        line,
+                        column,
+                    });
+                }
+
+                if ident == "empty" {
+                    self.advance(); // consume 'empty'
+                    self.consume(&TokenType::OpenParen, "Expected '(' after 'empty'")?;
+                    let expr = self.parse_expression()?;
+                    self.consume(&TokenType::CloseParen, "Expected ')' after empty arg")?;
+                    return Ok(Expr {
+                        kind: ExprKind::Empty { expr: Box::new(expr) },
+                        line,
+                        column,
+                    });
+                }
+
+                if ident == "unset" {
+                    self.advance(); // consume 'unset'
+                    self.consume(&TokenType::OpenParen, "Expected '(' after 'unset'")?;
+                    let mut variables = Vec::new();
+                    loop {
+                        variables.push(self.parse_expression()?);
+                        if !self.match_token(&TokenType::Comma) {
+                            break;
+                        }
+                        self.advance();
+                    }
+                    self.consume(&TokenType::CloseParen, "Expected ')' after unset args")?;
+                    // Return as a special expression that will be wrapped in a statement
+                    // Actually unset is a statement but we parse it as an expression here
+                    // The expression_statement wrapper will handle the semicolon
+                    return Ok(Expr {
+                        kind: ExprKind::Call { callee: "__unset".to_string(), args: variables },
+                        line,
+                        column,
+                    });
+                }
+
+                if ident == "list" {
+                    self.advance(); // consume 'list'
+                    self.consume(&TokenType::OpenParen, "Expected '(' after 'list'")?;
+                    let mut variables: Vec<Option<Box<Expr>>> = Vec::new();
+                    loop {
+                        if self.match_token(&TokenType::Comma) {
+                            // Skipped position
+                            variables.push(None);
+                            self.advance();
+                            continue;
+                        }
+                        if self.match_token(&TokenType::CloseParen) {
+                            break;
+                        }
+                        let expr = self.parse_expression()?;
+                        variables.push(Some(Box::new(expr)));
+                        if self.match_token(&TokenType::Comma) {
+                            self.advance();
+                        } else {
+                            break;
+                        }
+                    }
+                    self.consume(&TokenType::CloseParen, "Expected ')' after list args")?;
+                    return Ok(Expr {
+                        kind: ExprKind::List { variables },
+                        line,
+                        column,
+                    });
+                }
+
                 self.advance();
                 Ok(Expr {
                     kind: ExprKind::Variable(ident),
@@ -1164,6 +1504,23 @@ impl Parser {
     // Helper methods
     fn current_token(&self) -> &Token {
         &self.tokens[self.current]
+    }
+
+    fn peek_token(&self) -> &Token {
+        if self.current + 1 < self.tokens.len() {
+            &self.tokens[self.current + 1]
+        } else {
+            &self.tokens[self.tokens.len() - 1] // EOF
+        }
+    }
+
+    fn peek_token_at(&self, offset: usize) -> Option<&Token> {
+        let idx = self.current + offset;
+        if idx < self.tokens.len() {
+            Some(&self.tokens[idx])
+        } else {
+            None
+        }
     }
 
     fn is_at_end(&self) -> bool {
@@ -1830,5 +2187,150 @@ impl Parser {
         }
 
         Ok(name)
+    }
+
+    fn parse_switch_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'switch'
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'switch'")?;
+        let expr = self.parse_expression()?;
+        self.consume(&TokenType::CloseParen, "Expected ')' after switch expression")?;
+        self.consume(&TokenType::OpenBrace, "Expected '{' after switch")?;
+
+        let mut cases = Vec::new();
+        let mut default = None;
+
+        while !self.match_token(&TokenType::CloseBrace) && !self.match_token(&TokenType::Eof) {
+            if self.match_token(&TokenType::Case) {
+                self.advance(); // consume 'case'
+                let case_value = self.parse_expression()?;
+                self.consume(&TokenType::Colon, "Expected ':' after case value")?;
+
+                let mut body = Vec::new();
+                while !self.match_token(&TokenType::Case)
+                    && !self.match_token(&TokenType::Default)
+                    && !self.match_token(&TokenType::CloseBrace)
+                {
+                    if self.match_token(&TokenType::Break) {
+                        // In switch context, break ends the case
+                        self.advance();
+                        self.consume(&TokenType::Semicolon, "Expected ';' after 'break'")?;
+                        break;
+                    }
+                    body.push(self.parse_statement()?);
+                }
+
+                cases.push(SwitchCase {
+                    value: case_value,
+                    body,
+                });
+            } else if self.match_token(&TokenType::Default) {
+                self.advance(); // consume 'default'
+                self.consume(&TokenType::Colon, "Expected ':' after 'default'")?;
+
+                let mut body = Vec::new();
+                while !self.match_token(&TokenType::Case)
+                    && !self.match_token(&TokenType::CloseBrace)
+                {
+                    if self.match_token(&TokenType::Break) {
+                        self.advance();
+                        self.consume(&TokenType::Semicolon, "Expected ';' after 'break'")?;
+                        break;
+                    }
+                    body.push(self.parse_statement()?);
+                }
+
+                default = Some(body);
+            } else {
+                return Err(self.error("Expected 'case' or 'default' in switch body"));
+            }
+        }
+
+        self.consume(&TokenType::CloseBrace, "Expected '}' after switch body")?;
+
+        Ok(Statement {
+            kind: StatementKind::Switch {
+                expr,
+                cases,
+                default,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_do_while_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'do'
+
+        let body = self.parse_block()?;
+
+        self.consume(&TokenType::While, "Expected 'while' after do block")?;
+        self.consume(&TokenType::OpenParen, "Expected '(' after 'while'")?;
+        let condition = self.parse_expression()?;
+        self.consume(&TokenType::CloseParen, "Expected ')' after condition")?;
+        self.consume(&TokenType::Semicolon, "Expected ';' after do-while condition")?;
+
+        Ok(Statement {
+            kind: StatementKind::DoWhile { body, condition },
+            line,
+            column,
+        })
+    }
+
+    fn parse_const_declaration(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'const'
+
+        let name = match &self.current_token().token_type {
+            TokenType::Identifier(n) => {
+                let n = n.clone();
+                self.advance();
+                n
+            }
+            _ => return Err(self.error("Expected constant name after 'const'")),
+        };
+
+        self.consume(&TokenType::Assign, "Expected '=' after constant name")?;
+        let value = self.parse_expression()?;
+        self.consume(&TokenType::Semicolon, "Expected ';' after constant value")?;
+
+        Ok(Statement {
+            kind: StatementKind::ConstDecl { name, value },
+            line,
+            column,
+        })
+    }
+
+    fn parse_global_statement(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'global'
+
+        let mut variables = Vec::new();
+        loop {
+            if let TokenType::Variable(name) = &self.current_token().token_type.clone() {
+                variables.push(name.clone());
+                self.advance();
+            } else {
+                return Err(self.error("Expected variable name in global declaration"));
+            }
+
+            if !self.match_token(&TokenType::Comma) {
+                break;
+            }
+            self.advance(); // consume ','
+        }
+
+        self.consume(&TokenType::Semicolon, "Expected ';' after global declaration")?;
+
+        Ok(Statement {
+            kind: StatementKind::Global { variables },
+            line,
+            column,
+        })
     }
 }

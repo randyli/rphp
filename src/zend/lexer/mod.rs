@@ -61,7 +61,12 @@ impl Lexer {
                     self.advance();
                     if self.current_char() == '=' {
                         self.advance();
-                        TokenType::Le
+                        if self.current_char() == '>' {
+                            self.advance();
+                            TokenType::Spaceship
+                        } else {
+                            TokenType::Le
+                        }
                     } else {
                         TokenType::Lt
                     }
@@ -81,6 +86,9 @@ impl Lexer {
                 if self.current_char() == '>' {
                     self.advance();
                     TokenType::PhpClose
+                } else if self.current_char() == '?' {
+                    self.advance();
+                    TokenType::NullCoalesce
                 } else {
                     TokenType::Question
                 }
@@ -90,6 +98,9 @@ impl Lexer {
                 if self.current_char() == '+' {
                     self.advance();
                     TokenType::Inc
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::PlusAssign
                 } else {
                     TokenType::Plus
                 }
@@ -102,13 +113,21 @@ impl Lexer {
                 } else if self.current_char() == '>' {
                     self.advance();
                     TokenType::ObjectOperator
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::MinusAssign
                 } else {
                     TokenType::Minus
                 }
             }
             '*' => {
                 self.advance();
-                TokenType::Mul
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::MulAssign
+                } else {
+                    TokenType::Mul
+                }
             }
             '/' => {
                 self.advance();
@@ -120,13 +139,21 @@ impl Lexer {
                     // Multi-line comment
                     self.skip_block_comment();
                     return self.next_token();
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::DivAssign
                 } else {
                     TokenType::Div
                 }
             }
             '%' => {
                 self.advance();
-                TokenType::Mod
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::ModAssign
+                } else {
+                    TokenType::Mod
+                }
             }
             '=' => {
                 self.advance();
@@ -180,7 +207,12 @@ impl Lexer {
             }
             '.' => {
                 self.advance();
-                TokenType::Concat
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::ConcatAssign
+                } else {
+                    TokenType::Concat
+                }
             }
             '(' => {
                 self.advance();
@@ -411,6 +443,16 @@ impl Lexer {
             "require" => TokenType::Require,
             "require_once" => TokenType::RequireOnce,
             "namespace" => TokenType::Namespace,
+            "switch" => TokenType::Switch,
+            "case" => TokenType::Case,
+            "default" => TokenType::Default,
+            "do" => TokenType::Do,
+            "instanceof" => TokenType::Instanceof,
+            "const" => TokenType::Const,
+            "global" => TokenType::Global,
+            "isset" => TokenType::Identifier("isset".to_string()),
+            "empty" => TokenType::Identifier("empty".to_string()),
+            "unset" => TokenType::Identifier("unset".to_string()),
             // Type keywords
             "int" => TokenType::Int,
             "float" => TokenType::Float,
@@ -428,13 +470,22 @@ impl Lexer {
 
     fn scan_string(&mut self) -> Result<TokenType, LexerError> {
         self.advance(); // Skip opening "
-        let mut string = String::new();
+        let mut parts: Vec<(bool, String)> = Vec::new();
+        let mut current_str = String::new();
+        let mut has_interpolation = false;
 
         while !self.is_at_end() {
             let ch = self.current_char();
             if ch == '"' {
                 self.advance();
-                return Ok(TokenType::String(string));
+                if !has_interpolation {
+                    return Ok(TokenType::String(current_str));
+                }
+                // Push remaining string part
+                if !current_str.is_empty() {
+                    parts.push((false, current_str));
+                }
+                return Ok(TokenType::InterpolatedString(parts));
             } else if ch == '\\' {
                 self.advance();
                 if self.is_at_end() {
@@ -449,10 +500,52 @@ impl Lexer {
                     '$' => '$',
                     c => c,
                 };
-                string.push(escaped);
+                current_str.push(escaped);
+                self.advance();
+            } else if ch == '$' && !self.is_at_end() {
+                // Check for variable interpolation: $varname
+                let next = self.peek();
+                if let Some(nc) = next {
+                    if nc.is_alphabetic() || nc == '_' {
+                        has_interpolation = true;
+                        // Push accumulated string
+                        if !current_str.is_empty() {
+                            parts.push((false, std::mem::take(&mut current_str)));
+                        }
+                        // Skip $
+                        self.advance();
+                        // Scan variable name
+                        let var_name = self.scan_identifier()?;
+                        parts.push((true, var_name));
+                        continue;
+                    }
+                }
+                // Not a variable, just a literal $
+                current_str.push(ch);
+                self.advance();
+            } else if ch == '{' && !self.is_at_end() {
+                // Check for {$var} interpolation
+                let next = self.peek();
+                if let Some('$') = next {
+                    has_interpolation = true;
+                    // Push accumulated string
+                    if !current_str.is_empty() {
+                        parts.push((false, std::mem::take(&mut current_str)));
+                    }
+                    self.advance(); // skip {
+                    self.advance(); // skip $
+                    let var_name = self.scan_identifier()?;
+                    // Expect closing }
+                    if self.current_char() == '}' {
+                        self.advance();
+                    }
+                    parts.push((true, var_name));
+                    continue;
+                }
+                current_str.push(ch);
                 self.advance();
             } else {
-                string.push(ch);
+                current_str.push(ch);
                 self.advance();
             }
         }

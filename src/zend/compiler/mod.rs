@@ -205,6 +205,120 @@ impl Compiler {
                 });
                 self.use_imports.insert(short_name, fqn.clone());
             }
+
+            StatementKind::Switch { expr, cases, default } => {
+                // Compile switch as if-elseif-else chain
+                let expr_tmp = self.compile_expr(expr)?;
+                let mut end_jumps = Vec::new();
+
+                for case in cases {
+                    // Compare switch expr with case value
+                    let case_val_tmp = self.compile_expr(&case.value)?;
+                    let cmp_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::IsEqual)
+                            .with_operand1(Operand::Tmp(expr_tmp))
+                            .with_operand2(Operand::Tmp(case_val_tmp))
+                            .with_result(cmp_tmp),
+                    );
+                    // If not equal, jump to next case
+                    let skip_jump = self.instructions.len();
+                    self.emit(
+                        Instruction::new(Opcode::JmpZ)
+                            .with_operand1(Operand::Tmp(cmp_tmp))
+                            .with_operand2(Operand::JumpTarget(0)),
+                    );
+                    // Compile case body
+                    for s in &case.body {
+                        self.compile_statement(s)?;
+                    }
+                    // Jump to end of switch after case body
+                    end_jumps.push(self.instructions.len());
+                    self.emit(
+                        Instruction::new(Opcode::Jmp)
+                            .with_operand1(Operand::JumpTarget(0)),
+                    );
+                    // Patch skip jump to here
+                    let next_case_pc = self.instructions.len();
+                    self.patch_jump_operand2(skip_jump, next_case_pc);
+                }
+
+                // Compile default block if present
+                if let Some(default_body) = default {
+                    for s in default_body {
+                        self.compile_statement(s)?;
+                    }
+                }
+
+                // Patch all end jumps
+                let end_pc = self.instructions.len();
+                for jump_idx in end_jumps {
+                    self.patch_jump_operand1(jump_idx, end_pc);
+                }
+            }
+
+            StatementKind::DoWhile { body, condition } => {
+                // do { body } while (condition);
+                // body → condition → if true jump to body start
+                let loop_start = self.instructions.len();
+
+                // Push loop context
+                self.loop_stack.push(LoopContext {
+                    break_positions: Vec::new(),
+                    continue_positions: Vec::new(),
+                });
+
+                for s in body {
+                    self.compile_statement(s)?;
+                }
+
+                // Compile condition (continue should jump here)
+                let continue_target = self.instructions.len();
+                let cond_tmp = self.compile_expr(condition)?;
+                self.emit(
+                    Instruction::new(Opcode::JmpNZ)
+                        .with_operand1(Operand::Tmp(cond_tmp))
+                        .with_operand2(Operand::JumpTarget(loop_start)),
+                );
+
+                let end_pc = self.instructions.len();
+
+                // Pop loop context, patch break and continue instructions
+                if let Some(loop_ctx) = self.loop_stack.pop() {
+                    self.patch_loop_jumps(loop_ctx, end_pc, continue_target);
+                }
+            }
+
+            StatementKind::ConstDecl { name, value } => {
+                // Compile constant value
+                let value_tmp = self.compile_expr(value)?;
+                let name_idx = self.add_constant(Zval::new_string(name.clone()));
+                self.emit(
+                    Instruction::new(Opcode::DefineConst)
+                        .with_operand1(Operand::Const(name_idx))
+                        .with_operand2(Operand::Tmp(value_tmp)),
+                );
+            }
+
+            StatementKind::Global { variables } => {
+                for var in variables {
+                    self.emit(
+                        Instruction::new(Opcode::BindGlobal)
+                            .with_operand1(Operand::Var(var.clone())),
+                    );
+                }
+            }
+
+            StatementKind::Unset { variables } => {
+                for var_expr in variables {
+                    if let ExprKind::Variable(name) = &var_expr.kind {
+                        self.emit(
+                            Instruction::new(Opcode::UnsetVar)
+                                .with_operand1(Operand::Var(name.clone())),
+                        );
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -296,13 +410,13 @@ impl Compiler {
 
     fn compile_for(
         &mut self,
-        init: &Option<Box<Expr>>,
+        init: &[Expr],
         condition: &Option<Box<Expr>>,
-        increment: &Option<Box<Expr>>,
+        increment: &[Expr],
         body: &[Statement],
     ) -> Result<(), CompileError> {
-        // Initialization
-        if let Some(init_expr) = init {
+        // Initialization (multiple expressions)
+        for init_expr in init {
             self.compile_expr(init_expr)?;
         }
 
@@ -340,10 +454,10 @@ impl Compiler {
             self.compile_statement(stmt)?;
         }
 
-        // Increment part (continue should jump here)
+        // Increment part (continue should jump here, multiple expressions)
         let increment_pos = self.instructions.len();
 
-        if let Some(inc_expr) = increment {
+        for inc_expr in increment {
             self.compile_expr(inc_expr)?;
         }
 
@@ -789,6 +903,7 @@ impl Compiler {
                     BinaryOp::And => Opcode::BoolAnd,
                     BinaryOp::Or => Opcode::BoolOr,
                     BinaryOp::Concat => Opcode::Concat,
+                    BinaryOp::Spaceship => Opcode::Spaceship,
                 };
 
                 self.emit(
@@ -875,12 +990,76 @@ impl Compiler {
                         );
                         Ok(value_tmp)
                     }
+                    ExprKind::ArrayAppend { array } => {
+                        // Array append: $arr[] = value
+                        let array_tmp = self.compile_expr(array)?;
+                        self.emit(
+                            Instruction::new(Opcode::AddArrayElement)
+                                .with_operand1(Operand::Tmp(array_tmp))
+                                .with_operand2(Operand::Tmp(value_tmp)),
+                        );
+                        Ok(value_tmp)
+                    }
+                    ExprKind::List { variables } => {
+                        // list($a, $b, $c) = $arr → $a = $arr[0]; $b = $arr[1]; $c = $arr[2];
+                        for (i, var_opt) in variables.iter().enumerate() {
+                            if let Some(var_expr) = var_opt {
+                                // Create index constant
+                                let idx_tmp = self.alloc_temp();
+                                let idx_const = self.add_constant(Zval::new_long(i as i64));
+                                self.emit(
+                                    Instruction::new(Opcode::ConstLong)
+                                        .with_operand1(Operand::Const(idx_const))
+                                        .with_result(idx_tmp),
+                                );
+                                // Fetch array element
+                                let elem_tmp = self.alloc_temp();
+                                self.emit(
+                                    Instruction::new(Opcode::ArrayFetch)
+                                        .with_operand1(Operand::Tmp(value_tmp))
+                                        .with_operand2(Operand::Tmp(idx_tmp))
+                                        .with_result(elem_tmp),
+                                );
+                                // Store to variable
+                                if let ExprKind::Variable(name) = &var_expr.kind {
+                                    self.emit(
+                                        Instruction::new(Opcode::StoreVar)
+                                            .with_operand1(Operand::Var(name.clone()))
+                                            .with_operand2(Operand::Tmp(elem_tmp)),
+                                    );
+                                }
+                            }
+                            // None = skipped position, do nothing
+                        }
+                        Ok(value_tmp)
+                    }
                     _ => Err(CompileError::UndefinedVariable(
                         "Invalid assignment target".to_string(),
                     ))
                 }
             }
             ExprKind::Call { callee, args } => {
+                // Handle __unset pseudo-function (generated by parser for unset())
+                if callee == "__unset" {
+                    for arg in args {
+                        if let ExprKind::Variable(name) = &arg.kind {
+                            self.emit(
+                                Instruction::new(Opcode::UnsetVar)
+                                    .with_operand1(Operand::Var(name.clone())),
+                            );
+                        }
+                    }
+                    // Return a dummy temp for the expression result
+                    let result_tmp = self.alloc_temp();
+                    let null_idx = self.add_constant(Zval::new_null());
+                    self.emit(
+                        Instruction::new(Opcode::ConstNull)
+                            .with_operand1(Operand::Const(null_idx))
+                            .with_result(result_tmp),
+                    );
+                    return Ok(result_tmp);
+                }
+
                 // Resolve function name with namespace
                 let resolved_callee = self.resolve_name(callee);
 
@@ -1191,6 +1370,326 @@ impl Compiler {
                 );
                 Ok(tmp)
             }
+            ExprKind::PreIncrement(operand) => {
+                // Pre-increment: ++$x → $x = $x + 1, result is new value
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let var_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(var_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let result_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Add)
+                            .with_operand1(Operand::Tmp(var_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(result_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(result_tmp)),
+                    );
+                    Ok(result_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid pre-increment operand".to_string()))
+                }
+            }
+
+            ExprKind::PreDecrement(operand) => {
+                // Pre-decrement: --$x → $x = $x - 1, result is new value
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let var_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(var_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let result_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Sub)
+                            .with_operand1(Operand::Tmp(var_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(result_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(result_tmp)),
+                    );
+                    Ok(result_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid pre-decrement operand".to_string()))
+                }
+            }
+
+            ExprKind::PostIncrement(operand) => {
+                // Post-increment: $x++ → result is old value, then $x = $x + 1
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let old_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(old_val_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let new_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Add)
+                            .with_operand1(Operand::Tmp(old_val_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(new_val_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(new_val_tmp)),
+                    );
+                    Ok(old_val_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid post-increment operand".to_string()))
+                }
+            }
+
+            ExprKind::PostDecrement(operand) => {
+                // Post-decrement: $x-- → result is old value, then $x = $x - 1
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let old_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(old_val_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let new_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Sub)
+                            .with_operand1(Operand::Tmp(old_val_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(new_val_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(new_val_tmp)),
+                    );
+                    Ok(old_val_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid post-decrement operand".to_string()))
+                }
+            }
+
+            ExprKind::NullCoalesce { left, right } => {
+                // $a ?? $b: if $a is not null, use $a; otherwise use $b
+                let left_tmp = self.compile_expr(left)?;
+
+                // Check if left is null
+                let is_null_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::IsNull)
+                        .with_operand1(Operand::Tmp(left_tmp))
+                        .with_result(is_null_tmp),
+                );
+
+                // If not null, jump past the right-side evaluation
+                let jump_to_end = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::JmpZ)
+                        .with_operand1(Operand::Tmp(is_null_tmp))
+                        .with_operand2(Operand::JumpTarget(0)), // patched later
+                );
+
+                // Null case: evaluate right
+                let right_tmp = self.compile_expr(right)?;
+
+                // Store right into internal var
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_operand2(Operand::Tmp(right_tmp)),
+                );
+                let jump_past_left = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::Jmp)
+                        .with_operand1(Operand::JumpTarget(0)), // patched later
+                );
+
+                // Not-null case: store left value
+                let not_null_pc = self.instructions.len();
+                self.patch_jump_operand2(jump_to_end, not_null_pc);
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_operand2(Operand::Tmp(left_tmp)),
+                );
+
+                // End: load result
+                let end_pc = self.instructions.len();
+                self.patch_jump_operand1(jump_past_left, end_pc);
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::LoadVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+
+            ExprKind::ArrayAppend { array } => {
+                // $arr[] used as assignment target — handled in Assign compilation
+                // If we get here standalone, just compile the array expression
+                self.compile_expr(array)
+            }
+
+            ExprKind::Cast { target_type, expr } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let type_tag = match target_type {
+                    CastType::Int => 0i64,
+                    CastType::Float => 1i64,
+                    CastType::String => 2i64,
+                    CastType::Bool => 3i64,
+                    CastType::Array => 4i64,
+                };
+                let type_idx = self.add_constant(Zval::new_long(type_tag));
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::Cast)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_operand2(Operand::Const(type_idx))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
+            ExprKind::Instanceof { expr, class_name } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::InstanceofCheck)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_operand2(Operand::Const(class_idx))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
+            ExprKind::Isset { args } => {
+                // isset($var) or isset($var1, $var2, ...) - all must be set
+                // For simplicity, compile first arg only for now
+                if let Some(first_arg) = args.first() {
+                    if let ExprKind::Variable(name) = &first_arg.kind {
+                        let result_tmp = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::IssetCheck)
+                                .with_operand1(Operand::Var(name.clone()))
+                                .with_result(result_tmp),
+                        );
+
+                        // If multiple args, AND them together
+                        if args.len() > 1 {
+                            for arg in &args[1..] {
+                                if let ExprKind::Variable(name2) = &arg.kind {
+                                    let next_tmp = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::IssetCheck)
+                                            .with_operand1(Operand::Var(name2.clone()))
+                                            .with_result(next_tmp),
+                                    );
+                                    let and_tmp = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::BoolAnd)
+                                            .with_operand1(Operand::Tmp(result_tmp))
+                                            .with_operand2(Operand::Tmp(next_tmp))
+                                            .with_result(and_tmp),
+                                    );
+                                    // We need to return the combined result
+                                    // Reuse result_tmp for the running AND
+                                    self.emit(
+                                        Instruction::new(Opcode::StoreVar)
+                                            .with_operand1(Operand::Var("__isset_result".to_string()))
+                                            .with_operand2(Operand::Tmp(and_tmp)),
+                                    );
+                                    let reload = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::LoadVar)
+                                            .with_operand1(Operand::Var("__isset_result".to_string()))
+                                            .with_result(reload),
+                                    );
+                                    return Ok(reload);
+                                }
+                            }
+                        }
+                        Ok(result_tmp)
+                    } else {
+                        // For non-variable args, evaluate and check not null
+                        let val_tmp = self.compile_expr(first_arg)?;
+                        let is_null = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::IsNull)
+                                .with_operand1(Operand::Tmp(val_tmp))
+                                .with_result(is_null),
+                        );
+                        let result_tmp = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::BoolNot)
+                                .with_operand1(Operand::Tmp(is_null))
+                                .with_result(result_tmp),
+                        );
+                        Ok(result_tmp)
+                    }
+                } else {
+                    // No args, return false
+                    let idx = self.add_constant(Zval::new_bool(false));
+                    let result = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstBool)
+                            .with_operand1(Operand::Const(idx))
+                            .with_result(result),
+                    );
+                    Ok(result)
+                }
+            }
+
+            ExprKind::Empty { expr } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::EmptyCheck)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
             ExprKind::Include { path, include_type } => {
                 // Compile the path expression (pushes filename onto stack)
                 let path_tmp = self.compile_expr(path)?;
@@ -1212,6 +1711,19 @@ impl Compiler {
                         .with_result(result_tmp),
                 );
 
+                Ok(result_tmp)
+            }
+
+            ExprKind::List { .. } => {
+                // List expressions should only appear as assignment targets.
+                // If used standalone, return null.
+                let result_tmp = self.alloc_temp();
+                let null_idx = self.add_constant(Zval::new_null());
+                self.emit(
+                    Instruction::new(Opcode::ConstNull)
+                        .with_operand1(Operand::Const(null_idx))
+                        .with_result(result_tmp),
+                );
                 Ok(result_tmp)
             }
         }
@@ -1399,6 +1911,38 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<String>) {
         ExprKind::Include { path, .. } => {
             collect_variables(path, vars);
         }
+        ExprKind::PreIncrement(operand) | ExprKind::PreDecrement(operand) |
+        ExprKind::PostIncrement(operand) | ExprKind::PostDecrement(operand) => {
+            collect_variables(operand, vars);
+        }
+        ExprKind::NullCoalesce { left, right } => {
+            collect_variables(left, vars);
+            collect_variables(right, vars);
+        }
+        ExprKind::ArrayAppend { array } => {
+            collect_variables(array, vars);
+        }
+        ExprKind::Cast { expr, .. } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::Instanceof { expr, .. } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::Isset { args } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Empty { expr } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::List { variables } => {
+            for var_opt in variables {
+                if let Some(var_expr) = var_opt {
+                    collect_variables(var_expr, vars);
+                }
+            }
+        }
         _ => {} // Literals and other expressions don't reference variables
     }
 }
@@ -1436,13 +1980,13 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
             }
         }
         StatementKind::For { init, condition, increment, body } => {
-            if let Some(i) = init {
+            for i in init {
                 collect_variables(i, vars);
             }
             if let Some(c) = condition {
                 collect_variables(c, vars);
             }
-            if let Some(inc) = increment {
+            for inc in increment {
                 collect_variables(inc, vars);
             }
             for s in body {
@@ -1472,6 +2016,32 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         }
         StatementKind::NamespaceDecl { .. } | StatementKind::UseImport { .. } => {
             // No variables to collect
+        }
+        StatementKind::Switch { expr, cases, default } => {
+            collect_variables(expr, vars);
+            for case in cases {
+                collect_variables(&case.value, vars);
+                for s in &case.body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(body) = default {
+                for s in body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::DoWhile { body, condition } => {
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+            collect_variables(condition, vars);
+        }
+        StatementKind::ConstDecl { value, .. } => {
+            collect_variables(value, vars);
+        }
+        StatementKind::Global { .. } | StatementKind::Unset { .. } => {
+            // Global/unset don't introduce new variable references to collect
         }
         StatementKind::TryCatch { try_block, catches, finally_block } => {
             for s in try_block {

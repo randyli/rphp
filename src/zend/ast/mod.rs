@@ -20,9 +20,9 @@ pub enum StatementKind {
         body: Vec<Statement>,
     },
     For {
-        init: Option<Box<Expr>>,
+        init: Vec<Expr>,
         condition: Option<Box<Expr>>,
-        increment: Option<Box<Expr>>,
+        increment: Vec<Expr>,
         body: Vec<Statement>,
     },
     Foreach {
@@ -74,6 +74,30 @@ pub enum StatementKind {
         fqn: String,            // Fully qualified name: "App\\Models\\User"
         alias: Option<String>,  // Optional alias: "UserModel"
     },
+    /// Switch statement: switch($x) { case 1: ... break; default: ... }
+    Switch {
+        expr: Expr,
+        cases: Vec<SwitchCase>,
+        default: Option<Vec<Statement>>,
+    },
+    /// Do-while loop: do { ... } while (condition);
+    DoWhile {
+        body: Vec<Statement>,
+        condition: Expr,
+    },
+    /// Constant declaration: const FOO = 42;
+    ConstDecl {
+        name: String,
+        value: Expr,
+    },
+    /// Global variable declaration: global $var1, $var2;
+    Global {
+        variables: Vec<String>,
+    },
+    /// Unset statement: unset($var);
+    Unset {
+        variables: Vec<Expr>,
+    },
 }
 
 /// Statement
@@ -120,6 +144,13 @@ pub struct CatchClause {
     pub types: Vec<String>,       // Exception class names (multi-catch: Exception | RuntimeException)
     pub variable: String,          // The $e variable name
     pub body: Vec<Statement>,
+}
+
+/// Switch case clause
+#[derive(Debug, Clone)]
+pub struct SwitchCase {
+    pub value: Expr,             // Case expression value
+    pub body: Vec<Statement>,    // Case body statements
 }
 
 /// Visibility modifier
@@ -240,6 +271,46 @@ pub enum ExprKind {
         path: Box<Expr>,
         include_type: IncludeType,
     },
+    /// Pre-increment: ++$x
+    PreIncrement(Box<Expr>),
+    /// Pre-decrement: --$x
+    PreDecrement(Box<Expr>),
+    /// Post-increment: $x++
+    PostIncrement(Box<Expr>),
+    /// Post-decrement: $x--
+    PostDecrement(Box<Expr>),
+    /// Null coalescing: $x ?? $default
+    NullCoalesce {
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    /// Array append: $arr[]
+    ArrayAppend {
+        array: Box<Expr>,
+    },
+    /// Type cast: (int)$x, (string)$x, etc.
+    Cast {
+        target_type: CastType,
+        expr: Box<Expr>,
+    },
+    /// Instanceof check: $obj instanceof ClassName
+    Instanceof {
+        expr: Box<Expr>,
+        class_name: String,
+    },
+    /// isset() language construct
+    Isset {
+        args: Vec<Expr>,
+    },
+    /// empty() language construct
+    Empty {
+        expr: Box<Expr>,
+    },
+    /// list() destructuring: list($a, $b) = $arr or [$a, $b] = $arr
+    /// None entries represent skipped positions: list(, $b) or [, $b]
+    List {
+        variables: Vec<Option<Box<Expr>>>,
+    },
 }
 
 /// Expression
@@ -288,6 +359,7 @@ pub enum BinaryOp {
     And,
     Or,
     Concat,
+    Spaceship,
 }
 
 /// Unary operator
@@ -305,4 +377,14 @@ pub enum IncludeType {
     IncludeOnce,
     Require,
     RequireOnce,
+}
+
+/// Cast type for type casting expressions
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CastType {
+    Int,
+    Float,
+    String,
+    Bool,
+    Array,
 }

@@ -5,6 +5,9 @@ pub enum TokenType {
     LNumber(i64),
     DNumber(f64),
     String(String),
+    /// Interpolated string parts: Vec of (is_variable, content)
+    /// is_variable=true means content is a variable name, false means literal string
+    InterpolatedString(Vec<(bool, String)>),
 
     // Keywords
     If,
@@ -47,6 +50,13 @@ pub enum TokenType {
     RequireOnce,  // require_once
     Namespace,    // namespace keyword
     Backslash,    // \ namespace separator
+    Switch,       // switch keyword
+    Case,         // case keyword
+    Default,      // default keyword
+    Do,           // do keyword
+    Instanceof,   // instanceof keyword
+    Const,        // const keyword
+    Global,       // global keyword
 
     // Type keywords
     Int,
@@ -83,6 +93,14 @@ pub enum TokenType {
     DoubleColon,     // ::
     Inc,             // ++
     Dec,             // --
+    PlusAssign,      // +=
+    MinusAssign,     // -=
+    MulAssign,       // *=
+    DivAssign,       // /=
+    ModAssign,       // %=
+    ConcatAssign,    // .=
+    NullCoalesce,    // ??
+    Spaceship,       // <=>
 
     // Special symbols
     OpenParen,    // (

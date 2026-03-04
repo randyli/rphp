@@ -86,6 +86,22 @@ pub enum Opcode {
 
     // File inclusion
     IncludeOrEval,  // Include/require file at runtime
+
+    // Null check and spaceship comparison
+    IsNull,         // Check if value is null, result is bool
+    Spaceship,      // Three-way comparison (<=>), result is -1, 0, or 1
+
+    // Type casting and checks
+    Cast,           // Cast value to target type (operand2 = type tag)
+    InstanceofCheck, // Check if object is instance of class, result is bool
+
+    // Language constructs
+    IssetCheck,     // Check if variable is set and not null
+    EmptyCheck,     // Check if value is empty
+    UnsetVar,       // Remove variable from scope
+    DefineConst,    // Define a constant: name + value
+    FetchConst,     // Fetch a constant by name
+    BindGlobal,     // Bind a local variable to global scope
 }
 
 /// Instruction operand

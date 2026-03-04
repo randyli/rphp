@@ -30,6 +30,9 @@ pub struct ZendVM {
     // Constant pool
     constants: Vec<Zval>,
 
+    // User-defined constants: const FOO = 42;
+    user_constants: HashMap<String, Zval>,
+
     // Current class context (for resolving 'self')
     current_class: Option<String>,
 
@@ -108,6 +111,7 @@ impl ZendVM {
             closures: Vec::new(),
             static_properties: HashMap::new(),
             constants: Vec::new(),
+            user_constants: HashMap::new(),
             current_class: None,
             current_exception: None,
             in_finally: false,
@@ -936,6 +940,197 @@ impl ZendVM {
                     }
                 }
             }
+
+            Opcode::IsNull => {
+                if let Some(Operand::Tmp(operand_idx)) = inst.operand1 {
+                    let operand = self.get_temp(operand_idx, inst.lineno)?;
+                    let is_null = matches!(&operand.value, ZvalValue::Null);
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, Zval::new_bool(is_null));
+                    }
+                }
+            }
+
+            Opcode::Spaceship => {
+                if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
+                    (&inst.operand1, &inst.operand2)
+                {
+                    let left = self.get_temp(*left_idx, inst.lineno)?;
+                    let right = self.get_temp(*right_idx, inst.lineno)?;
+
+                    let result = match (&left.value, &right.value) {
+                        (ZvalValue::Long(l), ZvalValue::Long(r)) => {
+                            if l < r { -1 } else if l > r { 1 } else { 0 }
+                        }
+                        (ZvalValue::Double(l), ZvalValue::Double(r)) => {
+                            if l < r { -1.0 as i64 } else if l > r { 1 } else { 0 }
+                        }
+                        (ZvalValue::Long(l), ZvalValue::Double(r)) => {
+                            let l = *l as f64;
+                            if l < *r { -1 } else if l > *r { 1 } else { 0 }
+                        }
+                        (ZvalValue::Double(l), ZvalValue::Long(r)) => {
+                            let r = *r as f64;
+                            if *l < r { -1 } else if *l > r { 1 } else { 0 }
+                        }
+                        (ZvalValue::String(l), ZvalValue::String(r)) => {
+                            let l_str = l.borrow().val.clone();
+                            let r_str = r.borrow().val.clone();
+                            match l_str.cmp(&r_str) {
+                                std::cmp::Ordering::Less => -1,
+                                std::cmp::Ordering::Equal => 0,
+                                std::cmp::Ordering::Greater => 1,
+                            }
+                        }
+                        _ => {
+                            let l = left.to_long();
+                            let r = right.to_long();
+                            if l < r { -1 } else if l > r { 1 } else { 0 }
+                        }
+                    };
+
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, Zval::new_long(result));
+                    }
+                }
+            }
+
+            Opcode::Cast => {
+                if let (Some(Operand::Tmp(expr_idx)), Some(Operand::Const(type_idx))) =
+                    (&inst.operand1, &inst.operand2)
+                {
+                    let val = self.get_temp(*expr_idx, inst.lineno)?;
+                    let type_tag = self.get_constant(*type_idx, inst.lineno)?.to_long();
+                    let casted = match type_tag {
+                        0 => Zval::new_long(val.to_long()),       // (int)
+                        1 => Zval::new_double(val.to_double()),   // (float)
+                        2 => Zval::new_string(val.to_string()),   // (string)
+                        3 => Zval::new_bool(val.to_bool()),       // (bool)
+                        4 => {
+                            // (array) — wrap scalar in array
+                            match &val.value {
+                                ZvalValue::Array(_) => val,
+                                _ => {
+                                    let arr = Zval::new_array();
+                                    if let ZvalValue::Array(ref a) = arr.value {
+                                        a.borrow_mut().push(val);
+                                    }
+                                    arr
+                                }
+                            }
+                        }
+                        _ => val,
+                    };
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, casted);
+                    }
+                }
+            }
+
+            Opcode::InstanceofCheck => {
+                if let (Some(Operand::Tmp(expr_idx)), Some(Operand::Const(class_idx))) =
+                    (&inst.operand1, &inst.operand2)
+                {
+                    let val = self.get_temp(*expr_idx, inst.lineno)?;
+                    let class_name = self.get_constant(*class_idx, inst.lineno)?.to_string();
+                    let result = match &val.value {
+                        ZvalValue::Object(obj) => {
+                            let obj_class = obj.borrow().class_name.clone();
+                            self.is_class_or_subclass(&obj_class, &class_name)
+                        }
+                        _ => false,
+                    };
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, Zval::new_bool(result));
+                    }
+                }
+            }
+
+            Opcode::IssetCheck => {
+                if let Some(Operand::Var(name)) = inst.operand1 {
+                    let is_set = self.current_frame.symbol_table.get(&name)
+                        .or_else(|| self.global_symbol_table.get(&name))
+                        .map(|v| !matches!(v.value, ZvalValue::Null))
+                        .unwrap_or(false);
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, Zval::new_bool(is_set));
+                    }
+                }
+            }
+
+            Opcode::EmptyCheck => {
+                if let Some(Operand::Tmp(expr_idx)) = inst.operand1 {
+                    let val = self.get_temp(expr_idx, inst.lineno)?;
+                    let is_empty = match &val.value {
+                        ZvalValue::Null => true,
+                        ZvalValue::Bool(b) => !b,
+                        ZvalValue::Long(n) => *n == 0,
+                        ZvalValue::Double(d) => *d == 0.0,
+                        ZvalValue::String(s) => {
+                            let sv = s.borrow().val.clone();
+                            sv.is_empty() || sv == "0"
+                        }
+                        ZvalValue::Array(a) => a.borrow().len() == 0,
+                        _ => false,
+                    };
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, Zval::new_bool(is_empty));
+                    }
+                }
+            }
+
+            Opcode::UnsetVar => {
+                if let Some(Operand::Var(name)) = inst.operand1 {
+                    self.current_frame.symbol_table.remove(&name);
+                }
+            }
+
+            Opcode::DefineConst => {
+                if let (Some(Operand::Const(name_idx)), Some(Operand::Tmp(value_idx))) =
+                    (&inst.operand1, &inst.operand2)
+                {
+                    let name = self.get_constant(*name_idx, inst.lineno)?.to_string();
+                    let value = self.get_temp(*value_idx, inst.lineno)?;
+                    self.user_constants.insert(name, value);
+                }
+            }
+
+            Opcode::FetchConst => {
+                if let Some(Operand::Const(name_idx)) = inst.operand1 {
+                    let name = self.get_constant(name_idx, inst.lineno)?.to_string();
+                    let value = self.user_constants.get(&name)
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            // PHP uses the constant name as a string if undefined
+                            Zval::new_string(name)
+                        });
+                    if let Some(result_idx) = inst.result {
+                        self.set_temp(result_idx, value);
+                    }
+                }
+            }
+
+            Opcode::BindGlobal => {
+                if let Some(Operand::Var(name)) = inst.operand1 {
+                    // Copy global variable value into local scope
+                    // Check global_symbol_table first, then the top-level frame (call_stack[0])
+                    // which is where top-level PHP variables are stored
+                    let val = self.global_symbol_table.get(&name).cloned()
+                        .or_else(|| {
+                            if !self.call_stack.is_empty() {
+                                self.call_stack[0].symbol_table.get(&name).cloned()
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(val) = val {
+                        self.current_frame.symbol_table.insert(name, val);
+                    } else {
+                        // If not in any global scope, initialize as null
+                        self.current_frame.symbol_table.insert(name, Zval::new_null());
+                    }
+                }
+            }
         }
 
         Ok(())
@@ -1013,6 +1208,7 @@ impl ZendVM {
             .symbol_table
             .get(name)
             .or_else(|| self.global_symbol_table.get(name))
+            .or_else(|| self.user_constants.get(name))
             .cloned()
             .ok_or_else(|| RuntimeError::new(format!("Undefined variable: ${}", name), lineno))
     }
@@ -1030,6 +1226,14 @@ impl ZendVM {
             .get(idx as usize)
             .cloned()
             .ok_or_else(|| RuntimeError::new(format!("Invalid temporary variable: T{}", idx), lineno))
+    }
+
+    fn get_constant(&self, idx: usize, lineno: u32) -> Result<Zval, RuntimeError> {
+        self.current_frame
+            .constants
+            .get(idx)
+            .cloned()
+            .ok_or_else(|| RuntimeError::new(format!("Invalid constant index: {}", idx), lineno))
     }
 
     fn set_temp(&mut self, idx: u32, value: Zval) {
@@ -1127,6 +1331,15 @@ impl ZendVM {
     fn call_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
         if std::env::var("RPHP_DEBUG").is_ok() {
             eprintln!("[DEBUG] call_function({}) START", name);
+        }
+
+        // Handle __unset pseudo-function (generated by parser for unset())
+        if name == "__unset" {
+            // Args are the variable values, but we need the variable names
+            // Since unset needs to remove from symbol table, and args are already
+            // evaluated values, we handle this via UnsetVar opcode instead.
+            // Return null for now.
+            return Ok(Zval::new_null());
         }
 
         // Check if name is a variable holding a closure
