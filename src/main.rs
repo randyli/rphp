@@ -1,4 +1,4 @@
-use rphp::execute_script;
+use rphp::execute_script_with_path;
 use std::env;
 use std::fs;
 
@@ -19,7 +19,7 @@ fn main() {
     });
 
     // Execute
-    match execute_script(&source) {
+    match execute_script_with_path(&source, filename) {
         Ok(_) => {}
         Err(e) => {
             eprintln!("Error: {}", e);

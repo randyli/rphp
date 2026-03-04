@@ -4,7 +4,7 @@ use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
 use crate::zend::types::{Zval, ZvalValue};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct ZendVM {
     // Execution context
@@ -29,6 +29,12 @@ pub struct ZendVM {
     // Exception handling state
     current_exception: Option<Zval>,       // Currently thrown exception
     in_finally: bool,                       // Whether we're executing a finally block
+
+    // File path of the currently executing script (for include resolution)
+    script_path: Option<String>,
+
+    // Already-included files (for include_once/require_once)
+    included_files: HashSet<String>,
 }
 
 struct ExecutionFrame {
@@ -98,7 +104,13 @@ impl ZendVM {
             current_class: None,
             current_exception: None,
             in_finally: false,
+            script_path: None,
+            included_files: HashSet::new(),
         }
+    }
+
+    pub fn set_script_path(&mut self, path: &str) {
+        self.script_path = Some(path.to_string());
     }
 
     fn register_builtin_classes(&mut self) {
