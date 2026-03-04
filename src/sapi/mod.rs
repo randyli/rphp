@@ -1,2 +1,3 @@
-// SAPI module - empty for now, to be extended later
+// SAPI module - Server API implementations
 pub mod cli;
+pub mod server;

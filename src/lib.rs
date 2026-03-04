@@ -9,6 +9,9 @@ use crate::zend::compiler::Compiler;
 use crate::zend::compiler::CompiledScript;
 use crate::zend::vm::ZendVM;
 
+// Re-export web types for server usage
+pub use crate::zend::vm::{WebContext, WebResponse};
+
 /// Compile PHP source code to a CompiledScript (without executing)
 pub fn compile_script(source: &str) -> Result<CompiledScript, Box<dyn std::error::Error>> {
     // 1. Lexical analysis
@@ -76,4 +79,16 @@ pub fn execute_script_with_path(source: &str, file_path: &str) -> Result<(), Box
     vm.execute(compiled_script)?;
 
     Ok(())
+}
+
+/// Execute a PHP script in web mode with a WebContext, returning the response.
+pub fn execute_web(source: &str, file_path: &str, ctx: WebContext) -> Result<WebResponse, Box<dyn std::error::Error>> {
+    let compiled_script = compile_script(source)?;
+
+    let mut vm = ZendVM::new();
+    vm.set_script_path(file_path);
+    vm.with_web_context(ctx);
+    let response = vm.execute_web(compiled_script)?;
+
+    Ok(response)
 }

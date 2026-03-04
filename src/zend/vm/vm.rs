@@ -4,6 +4,7 @@ use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
 use crate::zend::types::{Zval, ZvalValue};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
+use super::{WebContext, WebResponse};
 use std::collections::{HashMap, HashSet};
 
 /// Include type constants matching compiler encoding in IncludeOrEval opcode.
@@ -45,6 +46,11 @@ pub struct ZendVM {
 
     // Already-included files (for include_once/require_once)
     included_files: HashSet<String>,
+
+    // Web mode: output buffering and response metadata
+    output_buffer: Option<Vec<u8>>,       // None = CLI mode (direct stdout)
+    response_headers: Vec<(String, String)>,
+    response_code: u16,
 }
 
 struct ExecutionFrame {
@@ -117,11 +123,89 @@ impl ZendVM {
             in_finally: false,
             script_path: None,
             included_files: HashSet::new(),
+            output_buffer: None,
+            response_headers: Vec::new(),
+            response_code: 200,
         }
     }
 
     pub fn set_script_path(&mut self, path: &str) {
         self.script_path = Some(path.to_string());
+    }
+
+    /// Enable web mode: activates output buffering and injects superglobals.
+    pub fn with_web_context(&mut self, ctx: WebContext) {
+        use crate::zend::types::{ZendArray, ArrayKey, ZvalType};
+        use std::rc::Rc;
+        use std::cell::RefCell;
+
+        // Enable output buffering
+        self.output_buffer = Some(Vec::new());
+
+        // Helper: convert ZendArray to Zval
+        fn array_to_zval(arr: ZendArray) -> Zval {
+            Zval {
+                value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
+                type_info: ZvalType::Array,
+                refcount: 1,
+                is_ref: false,
+            }
+        }
+
+        // Build $_GET
+        let mut get_array = ZendArray::new();
+        for (k, v) in &ctx.get {
+            get_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
+        }
+        self.global_symbol_table.insert("_GET".to_string(), array_to_zval(get_array));
+
+        // Build $_POST
+        let mut post_array = ZendArray::new();
+        for (k, v) in &ctx.post {
+            post_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
+        }
+        self.global_symbol_table.insert("_POST".to_string(), array_to_zval(post_array));
+
+        // Build $_SERVER
+        let mut server_array = ZendArray::new();
+        for (k, v) in &ctx.server {
+            server_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
+        }
+        self.global_symbol_table.insert("_SERVER".to_string(), array_to_zval(server_array));
+
+        // Build $_COOKIE
+        let mut cookie_array = ZendArray::new();
+        for (k, v) in &ctx.cookies {
+            cookie_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
+        }
+        self.global_symbol_table.insert("_COOKIE".to_string(), array_to_zval(cookie_array));
+    }
+
+    /// Execute script in web mode and return the collected response.
+    pub fn execute_web(&mut self, script: CompiledScript) -> Result<WebResponse, RuntimeError> {
+        self.execute(script)?;
+
+        let body = self.output_buffer.take().unwrap_or_default();
+        Ok(WebResponse {
+            body,
+            status_code: self.response_code,
+            headers: std::mem::take(&mut self.response_headers),
+        })
+    }
+
+    /// Add a response header (called by header() builtin).
+    pub fn add_response_header(&mut self, name: String, value: String) {
+        self.response_headers.push((name, value));
+    }
+
+    /// Set the HTTP response status code (called by http_response_code() builtin).
+    pub fn set_response_code(&mut self, code: u16) {
+        self.response_code = code;
+    }
+
+    /// Get the current HTTP response status code.
+    pub fn get_response_code(&self) -> u16 {
+        self.response_code
     }
 
     fn register_builtin_classes(&mut self) {
@@ -407,7 +491,11 @@ impl ZendVM {
                     if std::env::var("RPHP_DEBUG").is_ok() {
                         eprintln!("[DEBUG] Echo value: {:?}", value);
                     }
-                    print!("{}", value.to_string());
+                    let text = value.to_string();
+                    match &mut self.output_buffer {
+                        Some(buf) => buf.extend_from_slice(text.as_bytes()),
+                        None => print!("{}", text),
+                    }
                 }
             }
 
@@ -2119,6 +2207,35 @@ impl ZendVM {
                 }
 
                 Ok(Some(accumulator))
+            }
+
+            // Web builtins: header() and http_response_code()
+            "header" => {
+                if args.is_empty() {
+                    return Err(RuntimeError::new(
+                        "header() expects at least 1 parameter".to_string(),
+                        lineno,
+                    ));
+                }
+                let header_str = args[0].to_string();
+                // Parse "Name: Value" format
+                if let Some(colon_pos) = header_str.find(':') {
+                    let name = header_str[..colon_pos].trim().to_string();
+                    let value = header_str[colon_pos + 1..].trim().to_string();
+                    self.add_response_header(name, value);
+                }
+                Ok(Some(Zval::new_null()))
+            }
+
+            "http_response_code" => {
+                if args.is_empty() {
+                    // No argument: return current code
+                    Ok(Some(Zval::new_long(self.get_response_code() as i64)))
+                } else {
+                    let code = args[0].to_long() as u16;
+                    self.set_response_code(code);
+                    Ok(Some(Zval::new_long(code as i64)))
+                }
             }
 
             _ => Ok(None) // Not a builtin function
