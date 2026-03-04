@@ -156,6 +156,14 @@ impl Compiler {
             StatementKind::Trait { name, properties, methods } => {
                 self.compile_trait(name, properties, methods)?;
             }
+            StatementKind::NamespaceDecl { .. } => {
+                // Will be implemented in namespace task
+                todo!("namespace declaration compilation")
+            }
+            StatementKind::UseImport { .. } => {
+                // Will be implemented in namespace task
+                todo!("use import compilation")
+            }
         }
         Ok(())
     }
@@ -1269,6 +1277,10 @@ impl Compiler {
                 );
                 Ok(tmp)
             }
+            ExprKind::Include { .. } => {
+                // Will be implemented in include/require task
+                todo!("include/require expression compilation")
+            }
         }
     }
 
@@ -1378,6 +1390,9 @@ fn collect_variables(expr: &Expr, vars: &mut Vec<String>) {
             // Recurse into arrow function expressions
             collect_variables(expr, vars);
         }
+        ExprKind::Include { path, .. } => {
+            collect_variables(path, vars);
+        }
         _ => {} // Literals and other expressions don't reference variables
     }
 }
@@ -1448,6 +1463,9 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         }
         StatementKind::Interface { .. } | StatementKind::Trait { .. } => {
             // Don't recurse into interface/trait definitions
+        }
+        StatementKind::NamespaceDecl { .. } | StatementKind::UseImport { .. } => {
+            // No variables to collect
         }
         StatementKind::TryCatch { try_block, catches, finally_block } => {
             for s in try_block {

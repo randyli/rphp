@@ -936,6 +936,11 @@ impl ZendVM {
                     }
                 }
             }
+
+            Opcode::IncludeOrEval => {
+                // TODO: Will be implemented in Task 7
+                todo!("IncludeOrEval opcode not yet implemented")
+            }
         }
 
         Ok(())

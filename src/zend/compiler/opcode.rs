@@ -83,6 +83,9 @@ pub enum Opcode {
     EnterCatch,     // Store exception into catch variable
     EnterFinally,   // Enter finally block
     LeaveFinally,   // Leave finally block, may re-throw pending exception
+
+    // File inclusion
+    IncludeOrEval,  // Include/require file at runtime
 }
 
 /// Instruction operand

@@ -65,6 +65,15 @@ pub enum StatementKind {
         properties: Vec<Property>,
         methods: Vec<Method>,
     },
+    /// Namespace declaration: namespace App\Models;
+    NamespaceDecl {
+        name: String,  // e.g. "App\\Models"
+    },
+    /// Use import: use App\Models\User; or use App\Models\User as UserModel;
+    UseImport {
+        fqn: String,            // Fully qualified name: "App\\Models\\User"
+        alias: Option<String>,  // Optional alias: "UserModel"
+    },
 }
 
 /// Statement
@@ -226,6 +235,11 @@ pub enum ExprKind {
         return_type: Option<TypeDeclaration>,
         expr: Box<Expr>,
     },
+    /// Include/require expression: include "file.php"
+    Include {
+        path: Box<Expr>,
+        include_type: IncludeType,
+    },
 }
 
 /// Expression
@@ -282,4 +296,13 @@ pub enum UnaryOp {
     Not,
     Minus,
     Plus,
+}
+
+/// Include type
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IncludeType {
+    Include,
+    IncludeOnce,
+    Require,
+    RequireOnce,
 }
