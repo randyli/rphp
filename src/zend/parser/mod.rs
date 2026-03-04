@@ -1174,17 +1174,11 @@ impl Parser {
                 self.parse_array_literal()
             }
             TokenType::New => {
-                // Object creation: new ClassName()
+                // Object creation: new ClassName() or new Namespace\ClassName()
                 self.advance(); // consume 'new'
 
-                let class_name = match &self.current_token().token_type {
-                    TokenType::Identifier(name) => {
-                        let name = name.clone();
-                        self.advance();
-                        name
-                    }
-                    _ => return Err(self.error("Expected class name after 'new'")),
-                };
+                // Parse qualified name (e.g., App\Models\User)
+                let class_name = self.parse_qualified_name()?;
 
                 self.consume(&TokenType::OpenParen, "Expected '(' after class name")?;
 

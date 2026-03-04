@@ -142,3 +142,11 @@
 
 65_include_basic.php:Hello WorldHi PHP
 66_require_once.php:42
+
+# =============================================================================
+# Namespaces (Tests 67-68)
+# =============================================================================
+# Namespace declarations and use imports
+
+67_namespace_basic.php:Alice
+68_namespace_use.php:Mr. Bob
