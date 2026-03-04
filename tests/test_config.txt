@@ -132,3 +132,5 @@
 
 61_trait_basic.php:Hello
 62_trait_multiple.php:saywalk
+63_trait_override.php:customtrait
+64_trait_properties.php:AliceAlice
