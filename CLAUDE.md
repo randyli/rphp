@@ -149,18 +149,18 @@ Each method has its own constant pool (like functions). The VM **must** switch c
 - Constructors: `__construct` method
 - Closures: anonymous functions, arrow functions, use() capture
 - Exception handling: try/catch/finally, throw, built-in Exception class, custom exceptions, multi-catch
+- Traits: compile-time method/property flattening, multiple traits, override precedence
 - 21 built-in functions (arrays, strings, math)
 - Comments: `//`, `#`, `/* */`
 
 ### Known Limitations
 1. No reference support (`&$var`)
 2. No variadic functions (`...$args`)
-3. No traits
-4. No namespaces
-5. No include/require
-6. No superglobals ($_GET, $_POST, etc.)
-7. Foreach optimized for numeric arrays (associative iteration works but uses numeric indices)
-8. No error-to-exception conversion (set_error_handler, etc.)
+3. No namespaces
+4. No include/require
+5. No superglobals ($_GET, $_POST, etc.)
+6. Foreach optimized for numeric arrays (associative iteration works but uses numeric indices)
+7. No error-to-exception conversion (set_error_handler, etc.)
 
 ## Development Guidelines
 

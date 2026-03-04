@@ -57,6 +57,7 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ **Static members**: Static properties and methods
 - ✅ **Abstract classes**: Cannot be instantiated, can have abstract methods
 - ✅ **Interfaces**: Define method contracts
+- ✅ **Traits**: Method and property reuse across classes
 - ✅ **Type declarations**: Parameter, return, and property types with nullable/union support
 
 ### Exception Handling
@@ -142,7 +143,7 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **60/60 passing** (100%)
+Current test status: **64/64 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
@@ -171,6 +172,12 @@ Current test status: **60/60 passing** (100%)
   - Interface definitions
   - Class implements interface
   - Runtime checks for abstract class instantiation
+- **Traits**
+  - Trait declarations with methods and properties
+  - Class uses one or multiple traits
+  - Trait method/property flattening at compile time
+  - Class overrides trait methods
+  - Trait methods override parent class methods
 - **Closures and anonymous functions (NEW)**
   - Traditional anonymous functions with `function() {}`
   - Arrow functions with `fn() =>`
@@ -361,7 +368,7 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
   - Built-in types: `int`, `float`, `string`, `bool`, `array`, `object`, `void`, `mixed`
 - ✅ **Abstract classes and interfaces** (Completed)
 - ✅ **Anonymous functions and closures** (Completed)
-- Traits
+- ✅ **Traits** (Completed)
 - Namespaces
 - use/import statements
 
