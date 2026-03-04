@@ -64,6 +64,8 @@ impl Parser {
             }
             TokenType::Try => self.parse_try_catch_statement(),
             TokenType::Throw => self.parse_throw_statement(),
+            TokenType::Include | TokenType::IncludeOnce |
+            TokenType::Require | TokenType::RequireOnce => self.parse_expression_statement(),
             _ => self.parse_expression_statement(),
         }
     }
@@ -1061,6 +1063,26 @@ impl Parser {
         let column = self.current_token().column as u32;
 
         match &self.current_token().token_type.clone() {
+            TokenType::Include | TokenType::IncludeOnce |
+            TokenType::Require | TokenType::RequireOnce => {
+                let include_type = match &self.current_token().token_type {
+                    TokenType::Include => IncludeType::Include,
+                    TokenType::IncludeOnce => IncludeType::IncludeOnce,
+                    TokenType::Require => IncludeType::Require,
+                    TokenType::RequireOnce => IncludeType::RequireOnce,
+                    _ => unreachable!(),
+                };
+                self.advance(); // consume include/require keyword
+                let path_expr = self.parse_expression()?;
+                Ok(Expr {
+                    kind: ExprKind::Include {
+                        path: Box::new(path_expr),
+                        include_type,
+                    },
+                    line,
+                    column,
+                })
+            }
             TokenType::True => {
                 self.advance();
                 Ok(Expr {

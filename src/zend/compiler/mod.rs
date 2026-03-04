@@ -158,11 +158,9 @@ impl Compiler {
             }
             StatementKind::NamespaceDecl { .. } => {
                 // Will be implemented in namespace task
-                todo!("namespace declaration compilation")
             }
             StatementKind::UseImport { .. } => {
                 // Will be implemented in namespace task
-                todo!("use import compilation")
             }
         }
         Ok(())
@@ -1277,9 +1275,28 @@ impl Compiler {
                 );
                 Ok(tmp)
             }
-            ExprKind::Include { .. } => {
-                // Will be implemented in include/require task
-                todo!("include/require expression compilation")
+            ExprKind::Include { path, include_type } => {
+                // Compile the path expression (pushes filename onto stack)
+                let path_tmp = self.compile_expr(path)?;
+
+                // Encode include type as a constant
+                let type_val = match include_type {
+                    IncludeType::Include => 0i64,
+                    IncludeType::IncludeOnce => 1i64,
+                    IncludeType::Require => 2i64,
+                    IncludeType::RequireOnce => 3i64,
+                };
+                let type_idx = self.add_constant(Zval::new_long(type_val));
+
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::IncludeOrEval)
+                        .with_operand1(Operand::Tmp(path_tmp))
+                        .with_operand2(Operand::Const(type_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
             }
         }
     }
