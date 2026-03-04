@@ -606,6 +606,34 @@ impl Compiler {
             });
         }
 
+        // Flatten trait methods and properties into this class
+        for trait_name in traits {
+            // Find the trait in already-compiled classes
+            let trait_entry = self.classes.iter()
+                .find(|c| c.name == *trait_name && c.is_trait)
+                .cloned();
+
+            if let Some(trait_entry) = trait_entry {
+                // Copy trait methods (only if class doesn't already have them)
+                for trait_method in &trait_entry.methods {
+                    let already_defined = compiled_methods.iter()
+                        .any(|m| m.name == trait_method.name);
+                    if !already_defined {
+                        compiled_methods.push(trait_method.clone());
+                    }
+                }
+
+                // Copy trait properties (only if class doesn't already have them)
+                for trait_prop in &trait_entry.properties {
+                    let already_defined = compiled_properties.iter()
+                        .any(|p| p.name == trait_prop.name);
+                    if !already_defined {
+                        compiled_properties.push(trait_prop.clone());
+                    }
+                }
+            }
+        }
+
         let class_entry = ClassEntry {
             name: name.to_string(),
             parent: parent.map(|p| p.to_string()),
@@ -645,11 +673,69 @@ impl Compiler {
     fn compile_trait(
         &mut self,
         name: &str,
-        _properties: &[Property],
-        _methods: &[Method],
+        properties: &[Property],
+        methods: &[Method],
     ) -> Result<(), CompileError> {
-        // TODO: implement in Task 3
-        let _ = name;
+        let mut compiled_properties = Vec::new();
+        let mut compiled_methods = Vec::new();
+
+        // Compile properties (same as compile_class)
+        for prop in properties {
+            let default_value = if let Some(expr) = &prop.default_value {
+                let mut prop_compiler = Compiler::new();
+                let _tmp = prop_compiler.compile_expr(expr)?;
+                if !prop_compiler.constants.is_empty() {
+                    Some(prop_compiler.constants[0].clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            compiled_properties.push(ClassProperty {
+                name: prop.name.clone(),
+                visibility: prop.visibility,
+                is_static: prop.is_static,
+                default_value,
+            });
+        }
+
+        // Compile methods (same as compile_class)
+        for method in methods {
+            if method.is_abstract {
+                continue;
+            }
+
+            let mut method_compiler = Compiler::new();
+            for stmt in &method.body {
+                method_compiler.compile_statement(stmt)?;
+            }
+            method_compiler.emit(Instruction::new(Opcode::Return));
+            self.closures.append(&mut method_compiler.closures);
+
+            compiled_methods.push(ClassMethod {
+                name: method.name.clone(),
+                visibility: method.visibility,
+                is_static: method.is_static,
+                params: method.params.iter().map(|p| p.name.clone()).collect(),
+                instructions: method_compiler.instructions,
+                constants: method_compiler.constants,
+                exception_table: method_compiler.exception_table,
+            });
+        }
+
+        let class_entry = ClassEntry {
+            name: name.to_string(),
+            parent: None,
+            interfaces: Vec::new(),
+            is_abstract: false,
+            is_trait: true,
+            properties: compiled_properties,
+            methods: compiled_methods,
+        };
+
+        self.classes.push(class_entry);
         Ok(())
     }
 
