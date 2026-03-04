@@ -71,6 +71,20 @@ This is an early-stage implementation that demonstrates the core architecture of
 ### I/O
 - ✅ **Output**: `echo` statement with multiple expressions
 
+### File Inclusion
+- ✅ **include/require**: `include`, `include_once`, `require`, `require_once`
+- ✅ **Runtime inclusion**: Full pipeline (lex → parse → compile → execute) at runtime
+- ✅ **Once tracking**: `include_once`/`require_once` skip already-loaded files
+- ✅ **Shared scope**: Included files share the caller's variable scope
+- ✅ **Path resolution**: Relative paths resolved from current script's directory
+
+### Namespaces
+- ✅ **Namespace declarations**: `namespace App\Models;`
+- ✅ **Use imports**: `use App\Models\User;`
+- ✅ **Aliasing**: `use App\Models\User as UserModel;`
+- ✅ **Qualified names**: `new App\Models\User()` in expressions
+- ✅ **Global fallback**: Built-in functions/classes accessible from any namespace
+
 ### Comments
 - ✅ **Single-line**: `//`, `#`
 - ✅ **Multi-line**: `/* */`
@@ -143,7 +157,7 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **64/64 passing** (100%)
+Current test status: **68/68 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
@@ -193,6 +207,14 @@ Current test status: **64/64 passing** (100%)
   - Multi-catch with | operator
   - Stack unwinding across function calls
 - Built-in functions (21 functions across arrays, strings, math)
+- **Include/Require**
+  - Basic file inclusion with functions and classes
+  - require_once deduplication
+  - Shared variable scope between files
+- **Namespaces**
+  - Namespace-qualified class instantiation
+  - Use imports with alias support
+  - Global fallback for built-in functions
 
 See `tests/README.md` for detailed test documentation.
 
@@ -357,7 +379,7 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 
 **Status**: All 49 tests passing
 
-### Phase 2: Language Completeness (In Progress)
+### Phase 2: Language Completeness ✅ (Completed)
 - ✅ **Static properties and methods** (Completed)
 - ✅ **Type declarations** (Completed)
   - Parameter type declarations: `function foo(int $x, string $y)`
@@ -369,8 +391,9 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 - ✅ **Abstract classes and interfaces** (Completed)
 - ✅ **Anonymous functions and closures** (Completed)
 - ✅ **Traits** (Completed)
-- Namespaces
-- use/import statements
+- ✅ **Namespaces** (Completed)
+- ✅ **use/import statements** (Completed)
+- ✅ **include/require** (Completed)
 
 ### Phase 3: Exception Handling ✅ (Completed)
 - ✅ try/catch/finally blocks
@@ -418,8 +441,7 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 3. **No static analysis**: Type errors only detected at runtime
 4. **Limited error context**: Error messages could provide more detailed context
 5. **No superglobals**: `$_GET`, `$_POST`, `$_SERVER`, etc. not available (CLI only)
-6. **No include/require**: File inclusion not yet implemented
-7. **Memory management**: Cycle detection GC not implemented (simple reference counting only)
+6. **Memory management**: Cycle detection GC not implemented (simple reference counting only)
 
 ## Contributing
 
