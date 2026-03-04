@@ -134,3 +134,11 @@
 62_trait_multiple.php:saywalk
 63_trait_override.php:customtrait
 64_trait_properties.php:AliceAlice
+
+# =============================================================================
+# Include/Require (Tests 65-66)
+# =============================================================================
+# File inclusion and once-tracking
+
+65_include_basic.php:Hello WorldHi PHP
+66_require_once.php:42
