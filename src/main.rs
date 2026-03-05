@@ -46,7 +46,17 @@ fn main() {
                     .to_string_lossy()
                     .to_string()
             });
-            rphp::sapi::server::start_server(&host, port, &docroot);
+
+            // Load project config from docroot/rphp.toml
+            let docroot_path = std::path::PathBuf::from(&docroot).canonicalize().unwrap_or_else(|_| {
+                eprintln!("Error: document root '{}' does not exist", docroot);
+                std::process::exit(1);
+            });
+            let config = rphp::sapi::config::RphpConfig::load(&docroot_path);
+
+            // Extensions are built inside the server runtime to ensure
+            // connection pools are bound to the correct I/O driver.
+            rphp::sapi::server::start_server(&host, port, &docroot, config);
         }
         None => {
             if let Some(script) = cli.script {

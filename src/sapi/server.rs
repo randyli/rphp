@@ -10,13 +10,62 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{WebContext, execute_web};
+use crate::{WebContext, execute_web_with_extensions};
+use crate::ext::Extension;
+use crate::sapi::config::RphpConfig;
 
 struct AppState {
     docroot: PathBuf,
+    extensions: Vec<Arc<dyn Extension>>,
 }
 
-pub fn start_server(host: &str, port: u16, docroot: &str) {
+/// Build extensions must be called within a tokio runtime context
+/// so that connection pools are bound to the correct I/O driver.
+pub async fn build_extensions_async(config: &RphpConfig) -> Vec<Arc<dyn Extension>> {
+    #[allow(unused_mut)]
+    let mut extensions: Vec<Arc<dyn Extension>> = Vec::new();
+
+    for (name, ext_config) in &config.extensions {
+        if !ext_config.enabled {
+            continue;
+        }
+
+        match name.as_str() {
+            #[cfg(feature = "mysql")]
+            "mysql" => {
+                let url = ext_config.settings.get("url").cloned().unwrap_or_else(|| {
+                    eprintln!("Error: mysql extension requires 'url' setting in rphp.toml");
+                    std::process::exit(1);
+                });
+                let max_connections: u32 = ext_config.settings.get("max_connections")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(10);
+
+                match crate::ext::mysql::MySqlExtension::new(&url, max_connections).await {
+                    Ok(ext) => {
+                        eprintln!("Extension loaded: mysql (pool max={})", max_connections);
+                        extensions.push(Arc::new(ext));
+                    }
+                    Err(e) => {
+                        eprintln!("Error: failed to connect to MySQL: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            #[cfg(not(feature = "mysql"))]
+            "mysql" => {
+                eprintln!("Warning: mysql extension enabled in rphp.toml but binary was not compiled with --features mysql");
+            }
+            _ => {
+                eprintln!("Warning: unknown extension '{}' in rphp.toml", name);
+            }
+        }
+    }
+
+    extensions
+}
+
+pub fn start_server(host: &str, port: u16, docroot: &str, config: RphpConfig) {
     let rt = tokio::runtime::Runtime::new().expect("Failed to create tokio runtime");
     rt.block_on(async {
         let docroot = PathBuf::from(docroot).canonicalize().unwrap_or_else(|_| {
@@ -24,8 +73,13 @@ pub fn start_server(host: &str, port: u16, docroot: &str) {
             std::process::exit(1);
         });
 
+        // Build extensions inside the server runtime so connection pools
+        // are bound to this runtime's I/O driver.
+        let extensions = build_extensions_async(&config).await;
+
         let state = Arc::new(AppState {
             docroot: docroot.clone(),
+            extensions,
         });
 
         let app = Router::new()
@@ -92,8 +146,9 @@ async fn handle_request(
 
     let start = std::time::Instant::now();
 
+    let extensions = state.extensions.clone();
     let response = if extension == "php" {
-        handle_php(&canonical, &method, &headers, query_params, body).await
+        handle_php(&canonical, &method, &headers, query_params, body, extensions).await
     } else {
         serve_static(&canonical).await
     };
@@ -122,6 +177,7 @@ async fn handle_php(
     headers: &HeaderMap,
     query_params: HashMap<String, String>,
     body: Body,
+    extensions: Vec<Arc<dyn Extension>>,
 ) -> Result<Response, ()> {
     let source = std::fs::read_to_string(file_path).map_err(|_| ())?;
     let file_path_str = file_path.to_string_lossy().to_string();
@@ -177,7 +233,8 @@ async fn handle_php(
 
     // Execute PHP in a blocking thread (VM is synchronous)
     let result = tokio::task::spawn_blocking(move || {
-        execute_web(&source, &file_path_str, ctx).map_err(|e| e.to_string())
+        execute_web_with_extensions(&source, &file_path_str, ctx, extensions)
+            .map_err(|e| e.to_string())
     })
     .await
     .map_err(|_| ())?;
@@ -282,22 +339,22 @@ fn url_decode_params(input: &str) -> HashMap<String, String> {
 
 fn url_decode(input: &str) -> String {
     let input = input.replace('+', " ");
-    let mut result = String::with_capacity(input.len());
+    let mut bytes = Vec::with_capacity(input.len());
     let mut chars = input.chars();
     while let Some(c) = chars.next() {
         if c == '%' {
             let hex: String = chars.by_ref().take(2).collect();
             if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                result.push(byte as char);
+                bytes.push(byte);
             } else {
-                result.push('%');
-                result.push_str(&hex);
+                bytes.push(b'%');
+                bytes.extend_from_slice(hex.as_bytes());
             }
         } else {
-            result.push(c);
+            bytes.extend_from_slice(c.to_string().as_bytes());
         }
     }
-    result
+    String::from_utf8(bytes).unwrap_or_default()
 }
 
 fn parse_cookies(cookie_header: &str) -> HashMap<String, String> {

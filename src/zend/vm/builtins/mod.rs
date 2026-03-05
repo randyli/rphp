@@ -43,12 +43,20 @@ pub fn call_builtin(
         "strtolower" => Ok(Some(builtin_strtolower(args, lineno)?)),
         "trim" => Ok(Some(builtin_trim(args, lineno)?)),
         "implode" => Ok(Some(builtin_implode(args, lineno)?)),
+        "strpos" => Ok(Some(builtin_strpos(args, lineno)?)),
+        "htmlspecialchars" => Ok(Some(builtin_htmlspecialchars(args, lineno)?)),
+        "md5" => Ok(Some(builtin_md5(args, lineno)?)),
+        "sprintf" => Ok(Some(builtin_sprintf(args, lineno)?)),
 
         // Math functions
         "abs" => Ok(Some(builtin_abs(args, lineno)?)),
         "max" => Ok(Some(builtin_max(args, lineno)?)),
         "min" => Ok(Some(builtin_min(args, lineno)?)),
         "pow" => Ok(Some(builtin_pow(args, lineno)?)),
+        "time" => Ok(Some(builtin_time(args, lineno)?)),
+        "intval" => Ok(Some(builtin_intval(args, lineno)?)),
+        "rand" => Ok(Some(builtin_rand(args, lineno)?)),
+        "date" => Ok(Some(builtin_date(args, lineno)?)),
 
         _ => Ok(None), // Not a builtin function or requires callback support
     }

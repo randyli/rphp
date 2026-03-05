@@ -6,6 +6,7 @@ use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use super::{WebContext, WebResponse};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Include type constants matching compiler encoding in IncludeOrEval opcode.
 #[allow(dead_code)]
@@ -51,6 +52,9 @@ pub struct ZendVM {
     output_buffer: Option<Vec<u8>>,       // None = CLI mode (direct stdout)
     response_headers: Vec<(String, String)>,
     response_code: u16,
+
+    // Extensions (shared across requests via Arc)
+    extensions: Vec<Arc<dyn crate::ext::Extension>>,
 }
 
 struct ExecutionFrame {
@@ -126,11 +130,17 @@ impl ZendVM {
             output_buffer: None,
             response_headers: Vec::new(),
             response_code: 200,
+            extensions: Vec::new(),
         }
     }
 
     pub fn set_script_path(&mut self, path: &str) {
         self.script_path = Some(path.to_string());
+    }
+
+    /// Inject extensions (shared across requests via Arc).
+    pub fn with_extensions(&mut self, extensions: Vec<Arc<dyn crate::ext::Extension>>) {
+        self.extensions = extensions;
     }
 
     /// Enable web mode: activates output buffering and injects superglobals.
@@ -1978,6 +1988,15 @@ impl ZendVM {
         if name.contains('\\') {
             let short_name = name.rsplit('\\').next().unwrap_or(name);
             if let Some(result) = builtins::call_builtin(short_name, args.clone(), lineno)? {
+                return Ok(Some(result));
+            }
+        }
+
+        // Try extension functions
+        for ext in &self.extensions {
+            if ext.functions().contains(&name) {
+                let handle = tokio::runtime::Handle::current();
+                let result = ext.call(name, args, lineno, &handle)?;
                 return Ok(Some(result));
             }
         }

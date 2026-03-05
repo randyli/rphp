@@ -1,0 +1,8 @@
+# RPHP Project Configuration
+# Place this file in your document root directory.
+# The server reads it on startup and initializes listed extensions.
+
+[extensions.mysql]
+enabled = true
+url = "mysql://root@localhost/rphp_bbs"
+max_connections = 10

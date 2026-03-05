@@ -1,83 +1,62 @@
 <?php
-$page_title = "RPHP Demo";
-$version = "0.1.0";
-$features = ["PHP Interpreter", "HTTP Server", "Static Files", "Superglobals"];
-$visitor_name = $_GET["name"] ?? "Guest";
-$feature_count = count($features);
+$page_title = "Home";
+require "includes/auth.php";
 
-header("X-Powered-By: RPHP");
+$page = intval($_GET["page"] ?? "1");
+if ($page < 1) {
+    $page = 1;
+}
+$per_page = 10;
+$offset = ($page - 1) * $per_page;
 
-$method = $_SERVER["REQUEST_METHOD"] ?? "N/A";
-$host = $_SERVER["HTTP_HOST"] ?? "N/A";
-$ua = $_SERVER["HTTP_USER_AGENT"] ?? "N/A";
-$sw = $_SERVER["SERVER_SOFTWARE"] ?? "N/A";
+$posts = db_query("SELECT p.id, p.title, p.created_at, u.username FROM posts p JOIN users u ON p.user_id = u.id ORDER BY p.id DESC LIMIT 10 OFFSET ?", [$offset]);
+$total_rows = db_query("SELECT COUNT(*) as cnt FROM posts", []);
+$total = 0;
+if (count($total_rows) > 0) {
+    $total = intval($total_rows[0]["cnt"]);
+}
+
+require "includes/header.php";
 ?>
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?php echo $page_title; ?></title>
-    <link rel="stylesheet" href="/style.css">
-</head>
-<body>
-    <nav>
-        <div class="nav-inner">
-            <a href="/" class="logo">RPHP</a>
-            <div class="nav-links">
-                <a href="/">Home</a>
-                <a href="/about.php">About</a>
-                <a href="/greet.php">Greet</a>
-            </div>
-        </div>
-    </nav>
 
     <header class="hero">
-        <h1><?php echo $page_title; ?></h1>
-        <p>A PHP interpreter written in Rust, now serving web pages.</p>
-        <p class="version">v<?php echo $version; ?></p>
+        <h1>RPHP BBS</h1>
+        <p>A simple forum powered by RPHP - PHP interpreter written in Rust</p>
     </header>
 
     <main>
-        <section class="card">
-            <h2>Welcome, <?php echo $visitor_name; ?>!</h2>
-            <p>This page is rendered by RPHP's embedded HTTP server.</p>
-            <p>Try: <a href="/?name=World">/?name=World</a></p>
-        </section>
-
-        <section class="card">
-            <h2>Features (<?php echo $feature_count; ?>)</h2>
-            <ul>
-<?php foreach ($features as $feature) { ?>
-                <li><?php echo $feature; ?></li>
+        <section class="card full-width">
+            <div class="section-header">
+                <h2>Posts (<?php echo $total; ?>)</h2>
+<?php if ($is_logged_in > 0) { ?>
+                <a href="/post.php" class="btn">New Post</a>
 <?php } ?>
-            </ul>
-        </section>
-
-        <section class="card">
-            <h2>Server Info</h2>
-            <table>
-                <tr><td>Request Method</td><td><?php echo $method; ?></td></tr>
-                <tr><td>Host</td><td><?php echo $host; ?></td></tr>
-                <tr><td>User Agent</td><td><?php echo $ua; ?></td></tr>
-                <tr><td>Server Software</td><td><?php echo $sw; ?></td></tr>
-            </table>
-        </section>
-
-        <section class="card">
-            <h2>Live Counter</h2>
-            <div class="counter">
-                <button id="btn-dec">-</button>
-                <span id="counter-val">0</span>
-                <button id="btn-inc">+</button>
             </div>
+<?php if ($total < 1) { ?>
+            <div class="empty-state">No posts yet. Be the first to post!</div>
+<?php } ?>
+<?php if (count($posts) > 0) { ?>
+            <div class="post-list">
+<?php foreach ($posts as $post) { ?>
+                <div class="post-item">
+                    <a href="/topic.php?id=<?php echo $post["id"]; ?>" class="post-title"><?php echo htmlspecialchars($post["title"]); ?></a>
+                    <div class="post-meta">by <strong><?php echo htmlspecialchars($post["username"]); ?></strong> | <?php echo $post["created_at"]; ?></div>
+                </div>
+<?php } ?>
+            </div>
+<?php } ?>
+<?php if ($total > $per_page) { ?>
+            <div class="pagination">
+<?php if ($page > 1) { ?>
+                <a href="/?page=<?php echo $page - 1; ?>" class="btn btn-sm">Previous</a>
+<?php } ?>
+                <span class="page-info">Page <?php echo $page; ?></span>
+<?php if ($offset + $per_page < $total) { ?>
+                <a href="/?page=<?php echo $page + 1; ?>" class="btn btn-sm">Next</a>
+<?php } ?>
+            </div>
+<?php } ?>
         </section>
     </main>
 
-    <footer>
-        <p>Powered by RPHP v<?php echo $version; ?> | PHP in Rust</p>
-    </footer>
-
-    <script src="/app.js"></script>
-</body>
-</html>
+<?php require "includes/footer.php"; ?>

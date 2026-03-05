@@ -8,9 +8,11 @@ use crate::zend::parser::Parser;
 use crate::zend::compiler::Compiler;
 use crate::zend::compiler::CompiledScript;
 use crate::zend::vm::ZendVM;
+use std::sync::Arc;
 
 // Re-export web types for server usage
 pub use crate::zend::vm::{WebContext, WebResponse};
+pub use crate::ext::Extension;
 
 /// Compile PHP source code to a CompiledScript (without executing)
 pub fn compile_script(source: &str) -> Result<CompiledScript, Box<dyn std::error::Error>> {
@@ -87,6 +89,24 @@ pub fn execute_web(source: &str, file_path: &str, ctx: WebContext) -> Result<Web
 
     let mut vm = ZendVM::new();
     vm.set_script_path(file_path);
+    vm.with_web_context(ctx);
+    let response = vm.execute_web(compiled_script)?;
+
+    Ok(response)
+}
+
+/// Execute a PHP script in web mode with extensions, returning the response.
+pub fn execute_web_with_extensions(
+    source: &str,
+    file_path: &str,
+    ctx: WebContext,
+    extensions: Vec<Arc<dyn Extension>>,
+) -> Result<WebResponse, Box<dyn std::error::Error>> {
+    let compiled_script = compile_script(source)?;
+
+    let mut vm = ZendVM::new();
+    vm.set_script_path(file_path);
+    vm.with_extensions(extensions);
     vm.with_web_context(ctx);
     let response = vm.execute_web(compiled_script)?;
 

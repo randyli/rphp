@@ -3,4 +3,5 @@
 Cargo.lock
 *.php
 !tests/**/*.php
+!demo/**/*.php
 .DS_Store
