@@ -10,6 +10,7 @@ pub struct Lexer {
     position: usize,
     line: usize,
     column: usize,
+    in_php: bool,  // true = PHP mode (normal tokenization), false = HTML mode
 }
 
 impl Lexer {
@@ -19,6 +20,7 @@ impl Lexer {
             position: 0,
             line: 1,
             column: 1,
+            in_php: false,
         }
     }
 
@@ -26,15 +28,81 @@ impl Lexer {
         let mut tokens = Vec::new();
 
         loop {
-            let token = self.next_token()?;
-            let is_eof = matches!(token.token_type, TokenType::Eof);
-            tokens.push(token);
-            if is_eof {
-                break;
+            if self.in_php {
+                // === PHP mode: normal token scanning ===
+                let token = self.next_token()?;
+                match &token.token_type {
+                    TokenType::PhpClose => {
+                        // Switch to HTML mode; swallow one trailing newline per PHP spec
+                        self.in_php = false;
+                        if !self.is_at_end() && self.current_char() == '\n' {
+                            self.advance();
+                        } else if !self.is_at_end() && self.current_char() == '\r' {
+                            self.advance();
+                            if !self.is_at_end() && self.current_char() == '\n' {
+                                self.advance();
+                            }
+                        }
+                        // PhpClose token is not emitted to the parser
+                    }
+                    TokenType::Eof => {
+                        tokens.push(token);
+                        break;
+                    }
+                    _ => tokens.push(token),
+                }
+            } else {
+                // === HTML mode: collect raw text until <?php or EOF ===
+                let start_line = self.line;
+                let start_col = self.column;
+                let html = self.scan_html();
+
+                if !html.is_empty() {
+                    // Emit as: InlineHtml("...") — parser treats this as echo
+                    tokens.push(Token::new(
+                        TokenType::InlineHtml(html),
+                        start_line,
+                        start_col,
+                    ));
+                }
+
+                if self.is_at_end() {
+                    tokens.push(Token::new(TokenType::Eof, self.line, self.column));
+                    break;
+                }
+                // scan_html() stopped at <?php and consumed it; now in_php = true
             }
         }
 
         Ok(tokens)
+    }
+
+    /// Scan raw HTML content until `<?php` or EOF.
+    /// If `<?php` is found, consumes it and sets `in_php = true`.
+    fn scan_html(&mut self) -> String {
+        let mut html = String::new();
+
+        while !self.is_at_end() {
+            if self.peek_str(5) == "<?php" {
+                self.advance_n(5);
+                // Skip one whitespace character after <?php (PHP behavior)
+                if !self.is_at_end() {
+                    let ch = self.current_char();
+                    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+                        if ch == '\r' && self.peek() == Some('\n') {
+                            self.advance();
+                        }
+                        self.advance();
+                    }
+                }
+                self.in_php = true;
+                return html;
+            }
+            html.push(self.current_char());
+            self.advance();
+        }
+
+        html
     }
 
     pub fn next_token(&mut self) -> Result<Token, LexerError> {

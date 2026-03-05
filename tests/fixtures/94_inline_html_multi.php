@@ -1,0 +1,1 @@
+<?php $x = "A"; ?>B<?php $y = "C"; ?>D<?php echo $x . $y; ?>

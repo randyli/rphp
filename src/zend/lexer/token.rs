@@ -122,6 +122,7 @@ pub enum TokenType {
     // Other
     PhpOpen,  // <?php
     PhpClose, // ?>
+    InlineHtml(String), // Raw HTML content between ?> and <?php
     Eof,
 }
 

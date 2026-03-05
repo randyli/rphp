@@ -192,3 +192,13 @@
 90_for_multi_expr.php:1098
 91_string_interp_complex.php:Language: PHP value=42 price=$100
 92_combined_features.php:Name: Alice8Hi Alice!
+
+# =============================================================================
+# Inline HTML / PHP Tags (Tests 93-96)
+# =============================================================================
+# Mixed HTML and PHP content, control flow across tags, loops with inline HTML
+
+93_inline_html_basic.php:<p>hello</p>world
+94_inline_html_multi.php:BDAC
+95_inline_html_control.php:YES!
+96_inline_html_loop.php:[a][b][c]

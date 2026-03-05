@@ -17,7 +17,7 @@ impl Parser {
     pub fn parse(&mut self) -> Result<Program, ParseError> {
         let mut statements = Vec::new();
 
-        // Skip <?php if present
+        // Skip <?php if present (for backward compatibility with pure PHP files)
         if self.match_token(&TokenType::PhpOpen) {
             self.advance();
         }
@@ -30,6 +30,23 @@ impl Parser {
     }
 
     fn parse_statement(&mut self) -> Result<Statement, ParseError> {
+        // Handle InlineHtml token: convert to echo statement
+        if let TokenType::InlineHtml(html) = &self.current_token().token_type {
+            let html = html.clone();
+            let line = self.current_token().line as u32;
+            let column = self.current_token().column as u32;
+            self.advance();
+            return Ok(Statement {
+                kind: StatementKind::Echo(vec![Expr {
+                    kind: ExprKind::Literal(Literal::String(html)),
+                    line,
+                    column,
+                }]),
+                line,
+                column,
+            });
+        }
+
         match &self.current_token().token_type {
             TokenType::Echo => self.parse_echo_statement(),
             TokenType::If => self.parse_if_statement(),
