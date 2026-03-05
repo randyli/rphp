@@ -1,0 +1,1 @@
+<?php $items = ["a", "b", "c"]; foreach ($items as $item) { ?>[<?php echo $item; ?>]<?php } ?>

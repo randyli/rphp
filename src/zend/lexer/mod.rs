@@ -1,3 +1,5 @@
+//! Lexical analysis: tokenizes PHP source code into a stream of tokens.
+
 pub mod token;
 
 pub use token::{Token, TokenType};
@@ -8,6 +10,7 @@ pub struct Lexer {
     position: usize,
     line: usize,
     column: usize,
+    in_php: bool,  // true = PHP mode (normal tokenization), false = HTML mode
 }
 
 impl Lexer {
@@ -17,6 +20,7 @@ impl Lexer {
             position: 0,
             line: 1,
             column: 1,
+            in_php: false,
         }
     }
 
@@ -24,15 +28,81 @@ impl Lexer {
         let mut tokens = Vec::new();
 
         loop {
-            let token = self.next_token()?;
-            let is_eof = matches!(token.token_type, TokenType::Eof);
-            tokens.push(token);
-            if is_eof {
-                break;
+            if self.in_php {
+                // === PHP mode: normal token scanning ===
+                let token = self.next_token()?;
+                match &token.token_type {
+                    TokenType::PhpClose => {
+                        // Switch to HTML mode; swallow one trailing newline per PHP spec
+                        self.in_php = false;
+                        if !self.is_at_end() && self.current_char() == '\n' {
+                            self.advance();
+                        } else if !self.is_at_end() && self.current_char() == '\r' {
+                            self.advance();
+                            if !self.is_at_end() && self.current_char() == '\n' {
+                                self.advance();
+                            }
+                        }
+                        // PhpClose token is not emitted to the parser
+                    }
+                    TokenType::Eof => {
+                        tokens.push(token);
+                        break;
+                    }
+                    _ => tokens.push(token),
+                }
+            } else {
+                // === HTML mode: collect raw text until <?php or EOF ===
+                let start_line = self.line;
+                let start_col = self.column;
+                let html = self.scan_html();
+
+                if !html.is_empty() {
+                    // Emit as: InlineHtml("...") — parser treats this as echo
+                    tokens.push(Token::new(
+                        TokenType::InlineHtml(html),
+                        start_line,
+                        start_col,
+                    ));
+                }
+
+                if self.is_at_end() {
+                    tokens.push(Token::new(TokenType::Eof, self.line, self.column));
+                    break;
+                }
+                // scan_html() stopped at <?php and consumed it; now in_php = true
             }
         }
 
         Ok(tokens)
+    }
+
+    /// Scan raw HTML content until `<?php` or EOF.
+    /// If `<?php` is found, consumes it and sets `in_php = true`.
+    fn scan_html(&mut self) -> String {
+        let mut html = String::new();
+
+        while !self.is_at_end() {
+            if self.peek_str(5) == "<?php" {
+                self.advance_n(5);
+                // Skip one whitespace character after <?php (PHP behavior)
+                if !self.is_at_end() {
+                    let ch = self.current_char();
+                    if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
+                        if ch == '\r' && self.peek() == Some('\n') {
+                            self.advance();
+                        }
+                        self.advance();
+                    }
+                }
+                self.in_php = true;
+                return html;
+            }
+            html.push(self.current_char());
+            self.advance();
+        }
+
+        html
     }
 
     pub fn next_token(&mut self) -> Result<Token, LexerError> {
@@ -59,7 +129,12 @@ impl Lexer {
                     self.advance();
                     if self.current_char() == '=' {
                         self.advance();
-                        TokenType::Le
+                        if self.current_char() == '>' {
+                            self.advance();
+                            TokenType::Spaceship
+                        } else {
+                            TokenType::Le
+                        }
                     } else {
                         TokenType::Lt
                     }
@@ -79,6 +154,9 @@ impl Lexer {
                 if self.current_char() == '>' {
                     self.advance();
                     TokenType::PhpClose
+                } else if self.current_char() == '?' {
+                    self.advance();
+                    TokenType::NullCoalesce
                 } else {
                     TokenType::Question
                 }
@@ -88,6 +166,9 @@ impl Lexer {
                 if self.current_char() == '+' {
                     self.advance();
                     TokenType::Inc
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::PlusAssign
                 } else {
                     TokenType::Plus
                 }
@@ -100,13 +181,21 @@ impl Lexer {
                 } else if self.current_char() == '>' {
                     self.advance();
                     TokenType::ObjectOperator
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::MinusAssign
                 } else {
                     TokenType::Minus
                 }
             }
             '*' => {
                 self.advance();
-                TokenType::Mul
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::MulAssign
+                } else {
+                    TokenType::Mul
+                }
             }
             '/' => {
                 self.advance();
@@ -118,13 +207,21 @@ impl Lexer {
                     // Multi-line comment
                     self.skip_block_comment();
                     return self.next_token();
+                } else if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::DivAssign
                 } else {
                     TokenType::Div
                 }
             }
             '%' => {
                 self.advance();
-                TokenType::Mod
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::ModAssign
+                } else {
+                    TokenType::Mod
+                }
             }
             '=' => {
                 self.advance();
@@ -172,12 +269,18 @@ impl Lexer {
                     self.advance();
                     TokenType::Or
                 } else {
-                    return Err(LexerError::UnexpectedChar('|'));
+                    // Single pipe for union types: int|string
+                    TokenType::Pipe
                 }
             }
             '.' => {
                 self.advance();
-                TokenType::Concat
+                if self.current_char() == '=' {
+                    self.advance();
+                    TokenType::ConcatAssign
+                } else {
+                    TokenType::Concat
+                }
             }
             '(' => {
                 self.advance();
@@ -213,7 +316,12 @@ impl Lexer {
             }
             ':' => {
                 self.advance();
-                TokenType::Colon
+                if self.current_char() == ':' {
+                    self.advance();
+                    TokenType::DoubleColon
+                } else {
+                    TokenType::Colon
+                }
             }
             '$' => {
                 self.advance();
@@ -227,6 +335,10 @@ impl Lexer {
             '#' => {
                 self.skip_line_comment();
                 return self.next_token();
+            }
+            '\\' => {
+                self.advance();
+                TokenType::Backslash
             }
             _ => return Err(LexerError::UnexpectedChar(ch)),
         };
@@ -382,6 +494,42 @@ impl Lexer {
             "public" => TokenType::Public,
             "private" => TokenType::Private,
             "protected" => TokenType::Protected,
+            "static" => TokenType::Static,
+            "self" => TokenType::Self_,
+            "abstract" => TokenType::Abstract,
+            "interface" => TokenType::Interface,
+            "implements" => TokenType::Implements,
+            "try" => TokenType::Try,
+            "catch" => TokenType::Catch,
+            "finally" => TokenType::Finally,
+            "throw" => TokenType::Throw,
+            "fn" => TokenType::Fn,
+            "use" => TokenType::Use,
+            "trait" => TokenType::Trait,
+            "include" => TokenType::Include,
+            "include_once" => TokenType::IncludeOnce,
+            "require" => TokenType::Require,
+            "require_once" => TokenType::RequireOnce,
+            "namespace" => TokenType::Namespace,
+            "switch" => TokenType::Switch,
+            "case" => TokenType::Case,
+            "default" => TokenType::Default,
+            "do" => TokenType::Do,
+            "instanceof" => TokenType::Instanceof,
+            "const" => TokenType::Const,
+            "global" => TokenType::Global,
+            "isset" => TokenType::Identifier("isset".to_string()),
+            "empty" => TokenType::Identifier("empty".to_string()),
+            "unset" => TokenType::Identifier("unset".to_string()),
+            // Type keywords
+            "int" => TokenType::Int,
+            "float" => TokenType::Float,
+            "string" => TokenType::String_,
+            "bool" => TokenType::Bool,
+            "array" => TokenType::Array_,
+            "object" => TokenType::Object,
+            "void" => TokenType::Void,
+            "mixed" => TokenType::Mixed,
             _ => TokenType::Identifier(ident),
         };
 
@@ -390,13 +538,22 @@ impl Lexer {
 
     fn scan_string(&mut self) -> Result<TokenType, LexerError> {
         self.advance(); // Skip opening "
-        let mut string = String::new();
+        let mut parts: Vec<(bool, String)> = Vec::new();
+        let mut current_str = String::new();
+        let mut has_interpolation = false;
 
         while !self.is_at_end() {
             let ch = self.current_char();
             if ch == '"' {
                 self.advance();
-                return Ok(TokenType::String(string));
+                if !has_interpolation {
+                    return Ok(TokenType::String(current_str));
+                }
+                // Push remaining string part
+                if !current_str.is_empty() {
+                    parts.push((false, current_str));
+                }
+                return Ok(TokenType::InterpolatedString(parts));
             } else if ch == '\\' {
                 self.advance();
                 if self.is_at_end() {
@@ -411,10 +568,52 @@ impl Lexer {
                     '$' => '$',
                     c => c,
                 };
-                string.push(escaped);
+                current_str.push(escaped);
+                self.advance();
+            } else if ch == '$' && !self.is_at_end() {
+                // Check for variable interpolation: $varname
+                let next = self.peek();
+                if let Some(nc) = next {
+                    if nc.is_alphabetic() || nc == '_' {
+                        has_interpolation = true;
+                        // Push accumulated string
+                        if !current_str.is_empty() {
+                            parts.push((false, std::mem::take(&mut current_str)));
+                        }
+                        // Skip $
+                        self.advance();
+                        // Scan variable name
+                        let var_name = self.scan_identifier()?;
+                        parts.push((true, var_name));
+                        continue;
+                    }
+                }
+                // Not a variable, just a literal $
+                current_str.push(ch);
+                self.advance();
+            } else if ch == '{' && !self.is_at_end() {
+                // Check for {$var} interpolation
+                let next = self.peek();
+                if let Some('$') = next {
+                    has_interpolation = true;
+                    // Push accumulated string
+                    if !current_str.is_empty() {
+                        parts.push((false, std::mem::take(&mut current_str)));
+                    }
+                    self.advance(); // skip {
+                    self.advance(); // skip $
+                    let var_name = self.scan_identifier()?;
+                    // Expect closing }
+                    if self.current_char() == '}' {
+                        self.advance();
+                    }
+                    parts.push((true, var_name));
+                    continue;
+                }
+                current_str.push(ch);
                 self.advance();
             } else {
-                string.push(ch);
+                current_str.push(ch);
                 self.advance();
             }
         }

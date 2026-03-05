@@ -1,0 +1,1 @@
+<?php $show = true; if ($show) { ?>YES<?php } else { ?>NO<?php } echo "!"; ?>

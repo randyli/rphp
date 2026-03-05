@@ -5,6 +5,9 @@ pub enum TokenType {
     LNumber(i64),
     DNumber(f64),
     String(String),
+    /// Interpolated string parts: Vec of (is_variable, content)
+    /// is_variable=true means content is a variable name, false means literal string
+    InterpolatedString(Vec<(bool, String)>),
 
     // Keywords
     If,
@@ -29,6 +32,42 @@ pub enum TokenType {
     Public,
     Private,
     Protected,
+    Static,
+    Self_,
+    Abstract,     // abstract keyword
+    Interface,    // interface keyword
+    Implements,   // implements keyword
+    Try,          // try keyword
+    Catch,        // catch keyword
+    Finally,      // finally keyword
+    Throw,        // throw keyword
+    Fn,           // fn (arrow function keyword)
+    Use,          // use (closure variable capture)
+    Trait,        // trait keyword
+    Include,      // include
+    IncludeOnce,  // include_once
+    Require,      // require
+    RequireOnce,  // require_once
+    Namespace,    // namespace keyword
+    Backslash,    // \ namespace separator
+    Switch,       // switch keyword
+    Case,         // case keyword
+    Default,      // default keyword
+    Do,           // do keyword
+    Instanceof,   // instanceof keyword
+    Const,        // const keyword
+    Global,       // global keyword
+
+    // Type keywords
+    Int,
+    Float,
+    String_,  // String is a token variant name, use String_ for the keyword
+    Bool,
+    Array_,   // Array is a common type name, use Array_ to avoid confusion
+    Object,
+    Void,
+    Mixed,
+    Pipe,     // | for union types
 
     // Operators
     Plus,            // +
@@ -51,8 +90,17 @@ pub enum TokenType {
     Concat,          // .
     DoubleArrow,     // =>
     ObjectOperator,  // ->
+    DoubleColon,     // ::
     Inc,             // ++
     Dec,             // --
+    PlusAssign,      // +=
+    MinusAssign,     // -=
+    MulAssign,       // *=
+    DivAssign,       // /=
+    ModAssign,       // %=
+    ConcatAssign,    // .=
+    NullCoalesce,    // ??
+    Spaceship,       // <=>
 
     // Special symbols
     OpenParen,    // (
@@ -74,6 +122,7 @@ pub enum TokenType {
     // Other
     PhpOpen,  // <?php
     PhpClose, // ?>
+    InlineHtml(String), // Raw HTML content between ?> and <?php
     Eof,
 }
 

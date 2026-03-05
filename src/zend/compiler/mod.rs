@@ -1,16 +1,22 @@
+//! Bytecode compiler: transforms the AST into a linear sequence of opcodes for the VM.
+
 pub mod opcode;
 
-pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand};
+pub use opcode::{ClassEntry, ClassMethod, ClassProperty, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, ExceptionTableEntry, CatchTableEntry};
 
 use crate::error::CompileError;
 use crate::zend::ast::*;
 use crate::zend::types::Zval;
+use std::collections::HashMap;
+
+/// Internal variable prefix used by foreach compilation to track iteration index.
+/// This must match the constant in vm.rs that filters these during include scope merging.
+pub const FOREACH_INDEX_PREFIX: &str = "__foreach_idx_";
 
 /// Loop context for tracking break/continue jump targets
 struct LoopContext {
-    continue_target: usize,  // Target position for continue (loop condition or increment)
     break_positions: Vec<usize>,  // Break instruction positions that need patching
-    continue_positions: Vec<usize>,  // Continue instruction positions that need patching (for for loops)
+    continue_positions: Vec<usize>,  // Continue instruction positions that need patching
 }
 
 pub struct Compiler {
@@ -18,9 +24,13 @@ pub struct Compiler {
     constants: Vec<Zval>,
     functions: Vec<FunctionEntry>,
     classes: Vec<ClassEntry>,
+    closures: Vec<opcode::ClosureData>,  // Compiled closures
+    exception_table: Vec<opcode::ExceptionTableEntry>,
     temp_counter: u32,
     current_line: u32,
     loop_stack: Vec<LoopContext>,  // Loop stack for nested loop support
+    current_namespace: Option<String>,  // Current namespace context
+    use_imports: HashMap<String, String>,  // Short name -> FQN mapping
 }
 
 impl Compiler {
@@ -30,9 +40,13 @@ impl Compiler {
             constants: Vec::new(),
             functions: Vec::new(),
             classes: Vec::new(),
+            closures: Vec::new(),
+            exception_table: Vec::new(),
             temp_counter: 0,
             current_line: 1,
             loop_stack: Vec::new(),
+            current_namespace: None,
+            use_imports: HashMap::new(),
         }
     }
 
@@ -46,7 +60,38 @@ impl Compiler {
             constants: self.constants.clone(),
             functions: self.functions.clone(),
             classes: self.classes.clone(),
+            closures: self.closures.clone(),
+            exception_table: self.exception_table.clone(),
         })
+    }
+
+    /// Resolve a class/function name using namespace context and use imports.
+    /// If the name starts with \, it's absolute. Otherwise:
+    /// 1. Check use imports for the short name
+    /// 2. Prepend current namespace
+    fn resolve_name(&self, name: &str) -> String {
+        // Absolute name (starts with \)
+        if name.starts_with('\\') {
+            return name[1..].to_string();
+        }
+
+        // Check use imports (match first segment)
+        let first_segment = name.split('\\').next().unwrap_or(name);
+        if let Some(fqn) = self.use_imports.get(first_segment) {
+            if name.contains('\\') {
+                // e.g., name = "User\Sub" and import maps "User" -> "App\Models\User"
+                let rest = &name[first_segment.len()..];
+                return format!("{}{}", fqn, rest);
+            }
+            return fqn.clone();
+        }
+
+        // Prepend current namespace
+        if let Some(ref ns) = self.current_namespace {
+            format!("{}\\{}", ns, name)
+        } else {
+            name.to_string()
+        }
     }
 
     fn compile_statement(&mut self, stmt: &Statement) -> Result<(), CompileError> {
@@ -83,7 +128,9 @@ impl Compiler {
             } => {
                 self.compile_for(init, condition, increment, body)?;
             }
-            StatementKind::Function { name, params, body } => {
+            StatementKind::Function { name, params, return_type: _, body } => {
+                // For now, we store type information in AST but don't use it during compilation
+                // Runtime type checking will be implemented in the VM
                 self.compile_function(name, params, body)?;
             }
             StatementKind::Return(value) => {
@@ -99,8 +146,11 @@ impl Compiler {
             StatementKind::Foreach { array, key, value, body } => {
                 self.compile_foreach(array, key.as_deref(), value, body)?;
             }
-            StatementKind::Class { name, parent, properties, methods } => {
-                self.compile_class(name, parent.as_deref(), properties, methods)?;
+            StatementKind::Class { name, parent, interfaces, is_abstract, traits, properties, methods } => {
+                self.compile_class(name, parent.as_deref(), interfaces, *is_abstract, traits, properties, methods)?;
+            }
+            StatementKind::Interface { name, extends, methods } => {
+                self.compile_interface(name, extends, methods)?;
             }
             StatementKind::Break => {
                 if self.loop_stack.is_empty() {
@@ -130,6 +180,143 @@ impl Compiler {
                 // Add continue position to current loop's continue_positions
                 if let Some(loop_ctx) = self.loop_stack.last_mut() {
                     loop_ctx.continue_positions.push(continue_pos);
+                }
+            }
+            StatementKind::TryCatch { try_block, catches, finally_block } => {
+                self.compile_try_catch(try_block, catches, finally_block)?;
+            }
+            StatementKind::Throw(expr) => {
+                let tmp = self.compile_expr(expr)?;
+                self.emit(
+                    Instruction::new(Opcode::Throw)
+                        .with_operand1(Operand::Tmp(tmp)),
+                );
+            }
+            StatementKind::Trait { name, properties, methods } => {
+                self.compile_trait(name, properties, methods)?;
+            }
+            StatementKind::NamespaceDecl { name } => {
+                self.current_namespace = Some(name.clone());
+            }
+            StatementKind::UseImport { fqn, alias } => {
+                // Extract short name from FQN: "App\Models\User" -> "User"
+                let short_name = alias.clone().unwrap_or_else(|| {
+                    fqn.split('\\').last().unwrap_or(fqn).to_string()
+                });
+                self.use_imports.insert(short_name, fqn.clone());
+            }
+
+            StatementKind::Switch { expr, cases, default } => {
+                // Compile switch as if-elseif-else chain
+                let expr_tmp = self.compile_expr(expr)?;
+                let mut end_jumps = Vec::new();
+
+                for case in cases {
+                    // Compare switch expr with case value
+                    let case_val_tmp = self.compile_expr(&case.value)?;
+                    let cmp_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::IsEqual)
+                            .with_operand1(Operand::Tmp(expr_tmp))
+                            .with_operand2(Operand::Tmp(case_val_tmp))
+                            .with_result(cmp_tmp),
+                    );
+                    // If not equal, jump to next case
+                    let skip_jump = self.instructions.len();
+                    self.emit(
+                        Instruction::new(Opcode::JmpZ)
+                            .with_operand1(Operand::Tmp(cmp_tmp))
+                            .with_operand2(Operand::JumpTarget(0)),
+                    );
+                    // Compile case body
+                    for s in &case.body {
+                        self.compile_statement(s)?;
+                    }
+                    // Jump to end of switch after case body
+                    end_jumps.push(self.instructions.len());
+                    self.emit(
+                        Instruction::new(Opcode::Jmp)
+                            .with_operand1(Operand::JumpTarget(0)),
+                    );
+                    // Patch skip jump to here
+                    let next_case_pc = self.instructions.len();
+                    self.patch_jump_operand2(skip_jump, next_case_pc);
+                }
+
+                // Compile default block if present
+                if let Some(default_body) = default {
+                    for s in default_body {
+                        self.compile_statement(s)?;
+                    }
+                }
+
+                // Patch all end jumps
+                let end_pc = self.instructions.len();
+                for jump_idx in end_jumps {
+                    self.patch_jump_operand1(jump_idx, end_pc);
+                }
+            }
+
+            StatementKind::DoWhile { body, condition } => {
+                // do { body } while (condition);
+                // body → condition → if true jump to body start
+                let loop_start = self.instructions.len();
+
+                // Push loop context
+                self.loop_stack.push(LoopContext {
+                    break_positions: Vec::new(),
+                    continue_positions: Vec::new(),
+                });
+
+                for s in body {
+                    self.compile_statement(s)?;
+                }
+
+                // Compile condition (continue should jump here)
+                let continue_target = self.instructions.len();
+                let cond_tmp = self.compile_expr(condition)?;
+                self.emit(
+                    Instruction::new(Opcode::JmpNZ)
+                        .with_operand1(Operand::Tmp(cond_tmp))
+                        .with_operand2(Operand::JumpTarget(loop_start)),
+                );
+
+                let end_pc = self.instructions.len();
+
+                // Pop loop context, patch break and continue instructions
+                if let Some(loop_ctx) = self.loop_stack.pop() {
+                    self.patch_loop_jumps(loop_ctx, end_pc, continue_target);
+                }
+            }
+
+            StatementKind::ConstDecl { name, value } => {
+                // Compile constant value
+                let value_tmp = self.compile_expr(value)?;
+                let name_idx = self.add_constant(Zval::new_string(name.clone()));
+                self.emit(
+                    Instruction::new(Opcode::DefineConst)
+                        .with_operand1(Operand::Const(name_idx))
+                        .with_operand2(Operand::Tmp(value_tmp)),
+                );
+            }
+
+            StatementKind::Global { variables } => {
+                for var in variables {
+                    self.emit(
+                        Instruction::new(Opcode::BindGlobal)
+                            .with_operand1(Operand::Var(var.clone())),
+                    );
+                }
+            }
+
+            StatementKind::Unset { variables } => {
+                for var_expr in variables {
+                    if let ExprKind::Variable(name) = &var_expr.kind {
+                        self.emit(
+                            Instruction::new(Opcode::UnsetVar)
+                                .with_operand1(Operand::Var(name.clone())),
+                        );
+                    }
                 }
             }
         }
@@ -164,9 +351,7 @@ impl Compiler {
 
         // Update JmpZ target
         let else_start = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
-        }
+        self.patch_jump_operand2(jmpz_idx, else_start);
 
         // Compile elseif and else blocks (simplified, multiple elseifs not fully supported yet)
         if let Some(else_stmts) = else_block {
@@ -177,9 +362,7 @@ impl Compiler {
 
         // Update jump-to-end target
         let end_idx = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
-            self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
-        }
+        self.patch_jump_operand1(jmp_end_idx, end_idx);
 
         Ok(())
     }
@@ -193,7 +376,6 @@ impl Compiler {
 
         // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: loop_start,  // continue jumps back to loop start
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -216,24 +398,11 @@ impl Compiler {
 
         // Update JmpZ target
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpz_idx, loop_end);
 
         // Pop loop context, patch all break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-            // Patch continue instructions
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(loop_start));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, loop_start);
         }
 
         Ok(())
@@ -241,13 +410,13 @@ impl Compiler {
 
     fn compile_for(
         &mut self,
-        init: &Option<Box<Expr>>,
+        init: &[Expr],
         condition: &Option<Box<Expr>>,
-        increment: &Option<Box<Expr>>,
+        increment: &[Expr],
         body: &[Statement],
     ) -> Result<(), CompileError> {
-        // Initialization
-        if let Some(init_expr) = init {
+        // Initialization (multiple expressions)
+        for init_expr in init {
             self.compile_expr(init_expr)?;
         }
 
@@ -274,9 +443,8 @@ impl Compiler {
                 .with_operand2(Operand::JumpTarget(0)),
         );
 
-        // Push loop context(continue_target will be updated later)
+        // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // Placeholder, will update later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -286,10 +454,10 @@ impl Compiler {
             self.compile_statement(stmt)?;
         }
 
-        // Increment part (continue should jump here)
+        // Increment part (continue should jump here, multiple expressions)
         let increment_pos = self.instructions.len();
 
-        if let Some(inc_expr) = increment {
+        for inc_expr in increment {
             self.compile_expr(inc_expr)?;
         }
 
@@ -298,25 +466,11 @@ impl Compiler {
 
         // Update JmpZ target
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-            self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpz_idx, loop_end);
 
         // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-
-            // Patch continue instructions - jump to increment position
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, increment_pos);
         }
 
         Ok(())
@@ -333,7 +487,7 @@ impl Compiler {
         let array_tmp = self.compile_expr(array)?;
 
         // Use a real variable for index tracking (not temp)
-        let index_var_name = format!("__foreach_idx_{}", self.temp_counter);
+        let index_var_name = format!("{}{}", FOREACH_INDEX_PREFIX, self.temp_counter);
 
         // Initialize index to 0
         let zero_tmp = self.alloc_temp();
@@ -353,7 +507,6 @@ impl Compiler {
 
         // Push loop context
         self.loop_stack.push(LoopContext {
-            continue_target: 0,  // Will update to increment position later
             break_positions: Vec::new(),
             continue_positions: Vec::new(),
         });
@@ -461,25 +614,11 @@ impl Compiler {
 
         // Update JmpNZ target to exit
         let loop_end = self.instructions.len();
-        if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpnz_idx].operand2 {
-            self.instructions[jmpnz_idx].operand2 = Some(Operand::JumpTarget(loop_end));
-        }
+        self.patch_jump_operand2(jmpnz_idx, loop_end);
 
         // Pop loop context, patch break and continue instructions
         if let Some(loop_ctx) = self.loop_stack.pop() {
-            // Patch break instructions
-            for break_pos in loop_ctx.break_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[break_pos].operand1 {
-                    self.instructions[break_pos].operand1 = Some(Operand::JumpTarget(loop_end));
-                }
-            }
-
-            // Patch continue instructions - jump to increment position
-            for continue_pos in loop_ctx.continue_positions {
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[continue_pos].operand1 {
-                    self.instructions[continue_pos].operand1 = Some(Operand::JumpTarget(increment_pos));
-                }
-            }
+            self.patch_loop_jumps(loop_ctx, loop_end, increment_pos);
         }
 
         Ok(())
@@ -491,6 +630,8 @@ impl Compiler {
         params: &[Parameter],
         body: &[Statement],
     ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
         let mut func_compiler = Compiler::new();
 
         for stmt in body {
@@ -500,11 +641,15 @@ impl Compiler {
         // If function has no explicit return, add a return null
         func_compiler.emit(Instruction::new(Opcode::Return));
 
+        // Transfer closures from function compiler to parent compiler
+        self.closures.append(&mut func_compiler.closures);
+
         let func_entry = FunctionEntry {
-            name: name.to_string(),
+            name: resolved_name,
             params: params.iter().map(|p| p.name.clone()).collect(),
             instructions: func_compiler.instructions,
             constants: func_compiler.constants,
+            exception_table: func_compiler.exception_table,
         };
 
         self.functions.push(func_entry);
@@ -515,63 +660,194 @@ impl Compiler {
         &mut self,
         name: &str,
         parent: Option<&str>,
+        interfaces: &[String],
+        is_abstract: bool,
+        traits: &[String],
         properties: &[Property],
         methods: &[Method],
     ) -> Result<(), CompileError> {
-        let mut compiled_properties = Vec::new();
-        let mut compiled_methods = Vec::new();
+        let resolved_name = self.resolve_name(name);
+        let resolved_parent = parent.map(|p| self.resolve_name(p));
 
-        // Compile properties with default values
-        for prop in properties {
-            let default_value = if let Some(expr) = &prop.default_value {
-                // Create a mini compiler for constant expressions
-                let mut prop_compiler = Compiler::new();
-                let _tmp = prop_compiler.compile_expr(expr)?;
-                // Extract the constant if it's a literal
-                if !prop_compiler.constants.is_empty() {
-                    Some(prop_compiler.constants[0].clone())
-                } else {
-                    None
+        let mut compiled_properties = self.compile_properties(properties)?;
+        let mut compiled_methods = self.compile_methods(methods)?;
+
+        // Flatten trait methods and properties into this class
+        for trait_name in traits {
+            // Find the trait in already-compiled classes
+            let trait_entry = self.classes.iter()
+                .find(|c| c.name == *trait_name && c.is_trait)
+                .cloned();
+
+            if let Some(trait_entry) = trait_entry {
+                // Copy trait methods (only if class doesn't already have them)
+                for trait_method in &trait_entry.methods {
+                    let already_defined = compiled_methods.iter()
+                        .any(|m| m.name == trait_method.name);
+                    if !already_defined {
+                        compiled_methods.push(trait_method.clone());
+                    }
                 }
-            } else {
-                None
-            };
 
-            compiled_properties.push(ClassProperty {
-                name: prop.name.clone(),
-                visibility: prop.visibility,
-                default_value,
-            });
-        }
-
-        // Compile methods
-        for method in methods {
-            let mut method_compiler = Compiler::new();
-
-            for stmt in &method.body {
-                method_compiler.compile_statement(stmt)?;
+                // Copy trait properties (only if class doesn't already have them)
+                for trait_prop in &trait_entry.properties {
+                    let already_defined = compiled_properties.iter()
+                        .any(|p| p.name == trait_prop.name);
+                    if !already_defined {
+                        compiled_properties.push(trait_prop.clone());
+                    }
+                }
             }
-
-            // Add implicit return if no explicit return
-            method_compiler.emit(Instruction::new(Opcode::Return));
-
-            compiled_methods.push(ClassMethod {
-                name: method.name.clone(),
-                visibility: method.visibility,
-                params: method.params.iter().map(|p| p.name.clone()).collect(),
-                instructions: method_compiler.instructions,
-                constants: method_compiler.constants,
-            });
         }
 
         let class_entry = ClassEntry {
-            name: name.to_string(),
-            parent: parent.map(|p| p.to_string()),
+            name: resolved_name,
+            parent: resolved_parent,
+            interfaces: interfaces.to_vec(),
+            is_abstract,
+            is_trait: false,
             properties: compiled_properties,
             methods: compiled_methods,
         };
 
         self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_interface(
+        &mut self,
+        name: &str,
+        extends: &[String],
+        _methods: &[InterfaceMethod],
+    ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
+        // Interfaces are compiled as abstract classes with all methods abstract
+        // For now, we store interface information in the class table
+        let class_entry = ClassEntry {
+            name: resolved_name,
+            parent: None,
+            interfaces: extends.to_vec(), // Store parent interfaces in interfaces field
+            is_abstract: true,
+            is_trait: false,
+            properties: Vec::new(),
+            methods: Vec::new(), // Interface methods have no implementation
+        };
+
+        self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_trait(
+        &mut self,
+        name: &str,
+        properties: &[Property],
+        methods: &[Method],
+    ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+
+        let compiled_properties = self.compile_properties(properties)?;
+        let compiled_methods = self.compile_methods(methods)?;
+
+        let class_entry = ClassEntry {
+            name: resolved_name,
+            parent: None,
+            interfaces: Vec::new(),
+            is_abstract: false,
+            is_trait: true,
+            properties: compiled_properties,
+            methods: compiled_methods,
+        };
+
+        self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_try_catch(
+        &mut self,
+        try_block: &[Statement],
+        catches: &[crate::zend::ast::CatchClause],
+        finally_block: &Option<Vec<Statement>>,
+    ) -> Result<(), CompileError> {
+        let try_start = self.instructions.len();
+
+        // Compile try block
+        for stmt in try_block {
+            self.compile_statement(stmt)?;
+        }
+
+        // Emit jump to skip catch/finally on normal path
+        let jmp_after_try = self.instructions.len();
+        self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0))); // placeholder
+
+        let try_end = self.instructions.len();
+
+        // Compile catch blocks
+        let mut catch_entries = Vec::new();
+        let mut jmp_to_end_positions = vec![jmp_after_try]; // All jumps that need patching to end
+
+        for catch_clause in catches {
+            let catch_start = self.instructions.len();
+
+            // EnterCatch: stores exception into the catch variable
+            self.emit(
+                Instruction::new(Opcode::EnterCatch)
+                    .with_operand1(Operand::Var(catch_clause.variable.clone())),
+            );
+
+            // Compile catch body
+            for stmt in &catch_clause.body {
+                self.compile_statement(stmt)?;
+            }
+
+            // Jump to end (past finally if exists)
+            let jmp_pos = self.instructions.len();
+            self.emit(Instruction::new(Opcode::Jmp).with_operand1(Operand::JumpTarget(0))); // placeholder
+            jmp_to_end_positions.push(jmp_pos);
+
+            catch_entries.push(opcode::CatchTableEntry {
+                class_names: catch_clause.types.clone(),
+                catch_start,
+                variable: catch_clause.variable.clone(),
+            });
+        }
+
+        // Compile finally block if present
+        let finally_start;
+        let finally_end;
+
+        if let Some(finally_stmts) = finally_block {
+            finally_start = Some(self.instructions.len());
+            self.emit(Instruction::new(Opcode::EnterFinally));
+
+            for stmt in finally_stmts {
+                self.compile_statement(stmt)?;
+            }
+
+            self.emit(Instruction::new(Opcode::LeaveFinally));
+            finally_end = Some(self.instructions.len());
+        } else {
+            finally_start = None;
+            finally_end = None;
+        }
+
+        // Patch all jumps to end
+        let end_pos = self.instructions.len();
+        for jmp_pos in jmp_to_end_positions {
+            // If there's a finally block, jump to finally first; otherwise jump to end
+            let target = finally_start.unwrap_or(end_pos);
+            self.patch_jump_operand1(jmp_pos, target);
+        }
+
+        // Add exception table entry
+        self.exception_table.push(opcode::ExceptionTableEntry {
+            try_start,
+            try_end,
+            catch_entries,
+            finally_start,
+            finally_end,
+        });
+
         Ok(())
     }
 
@@ -627,6 +903,7 @@ impl Compiler {
                     BinaryOp::And => Opcode::BoolAnd,
                     BinaryOp::Or => Opcode::BoolOr,
                     BinaryOp::Concat => Opcode::Concat,
+                    BinaryOp::Spaceship => Opcode::Spaceship,
                 };
 
                 self.emit(
@@ -713,15 +990,82 @@ impl Compiler {
                         );
                         Ok(value_tmp)
                     }
+                    ExprKind::ArrayAppend { array } => {
+                        // Array append: $arr[] = value
+                        let array_tmp = self.compile_expr(array)?;
+                        self.emit(
+                            Instruction::new(Opcode::AddArrayElement)
+                                .with_operand1(Operand::Tmp(array_tmp))
+                                .with_operand2(Operand::Tmp(value_tmp)),
+                        );
+                        Ok(value_tmp)
+                    }
+                    ExprKind::List { variables } => {
+                        // list($a, $b, $c) = $arr → $a = $arr[0]; $b = $arr[1]; $c = $arr[2];
+                        for (i, var_opt) in variables.iter().enumerate() {
+                            if let Some(var_expr) = var_opt {
+                                // Create index constant
+                                let idx_tmp = self.alloc_temp();
+                                let idx_const = self.add_constant(Zval::new_long(i as i64));
+                                self.emit(
+                                    Instruction::new(Opcode::ConstLong)
+                                        .with_operand1(Operand::Const(idx_const))
+                                        .with_result(idx_tmp),
+                                );
+                                // Fetch array element
+                                let elem_tmp = self.alloc_temp();
+                                self.emit(
+                                    Instruction::new(Opcode::ArrayFetch)
+                                        .with_operand1(Operand::Tmp(value_tmp))
+                                        .with_operand2(Operand::Tmp(idx_tmp))
+                                        .with_result(elem_tmp),
+                                );
+                                // Store to variable
+                                if let ExprKind::Variable(name) = &var_expr.kind {
+                                    self.emit(
+                                        Instruction::new(Opcode::StoreVar)
+                                            .with_operand1(Operand::Var(name.clone()))
+                                            .with_operand2(Operand::Tmp(elem_tmp)),
+                                    );
+                                }
+                            }
+                            // None = skipped position, do nothing
+                        }
+                        Ok(value_tmp)
+                    }
                     _ => Err(CompileError::UndefinedVariable(
                         "Invalid assignment target".to_string(),
                     ))
                 }
             }
             ExprKind::Call { callee, args } => {
+                // Handle __unset pseudo-function (generated by parser for unset())
+                if callee == "__unset" {
+                    for arg in args {
+                        if let ExprKind::Variable(name) = &arg.kind {
+                            self.emit(
+                                Instruction::new(Opcode::UnsetVar)
+                                    .with_operand1(Operand::Var(name.clone())),
+                            );
+                        }
+                    }
+                    // Return a dummy temp for the expression result
+                    let result_tmp = self.alloc_temp();
+                    let null_idx = self.add_constant(Zval::new_null());
+                    self.emit(
+                        Instruction::new(Opcode::ConstNull)
+                            .with_operand1(Operand::Const(null_idx))
+                            .with_result(result_tmp),
+                    );
+                    return Ok(result_tmp);
+                }
+
+                // Resolve function name with namespace
+                let resolved_callee = self.resolve_name(callee);
+
                 // Initialize function call
                 self.emit(
-                    Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(callee.clone())),
+                    Instruction::new(Opcode::InitFcall).with_operand1(Operand::Var(resolved_callee)),
                 );
 
                 // Pass arguments
@@ -764,9 +1108,7 @@ impl Compiler {
 
                 // Else branch
                 let else_start = self.instructions.len();
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmpz_idx].operand2 {
-                    self.instructions[jmpz_idx].operand2 = Some(Operand::JumpTarget(else_start));
-                }
+                self.patch_jump_operand2(jmpz_idx, else_start);
 
                 let else_tmp = self.compile_expr(else_expr)?;
                 self.emit(
@@ -776,9 +1118,7 @@ impl Compiler {
                 );
 
                 let end_idx = self.instructions.len();
-                if let Some(Operand::JumpTarget(_)) = &mut self.instructions[jmp_end_idx].operand1 {
-                    self.instructions[jmp_end_idx].operand1 = Some(Operand::JumpTarget(end_idx));
-                }
+                self.patch_jump_operand1(jmp_end_idx, end_idx);
 
                 Ok(result_tmp)
             }
@@ -830,9 +1170,12 @@ impl Compiler {
                 Ok(result_tmp)
             }
             ExprKind::New { class_name, args } => {
+                // Resolve class name with namespace
+                let resolved_class = self.resolve_name(class_name);
+
                 // Create new object first
                 let result_tmp = self.alloc_temp();
-                let class_name_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let class_name_idx = self.add_constant(Zval::new_string(resolved_class));
 
                 self.emit(
                     Instruction::new(Opcode::NewObject)
@@ -914,6 +1257,475 @@ impl Compiler {
 
                 Ok(result_tmp)
             }
+            ExprKind::StaticPropertyAccess { class_name, property } => {
+                // Static property access: ClassName::$property or self::$property
+                // Don't resolve "self" or "parent" - they're special keywords
+                let resolved_class = if class_name == "self" || class_name == "parent" {
+                    class_name.clone()
+                } else {
+                    self.resolve_name(class_name)
+                };
+                let class_idx = self.add_constant(Zval::new_string(resolved_class));
+                let property_idx = self.add_constant(Zval::new_string(property.clone()));
+                let result_tmp = self.alloc_temp();
+
+                self.emit(
+                    Instruction::new(Opcode::FetchStaticProperty)
+                        .with_operand1(Operand::Const(class_idx))
+                        .with_operand2(Operand::Const(property_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::StaticMethodCall { class_name, method, args } => {
+                // Static method call: ClassName::method() or self::method()
+                // Don't resolve "self" or "parent" - they're special keywords
+                let resolved_class = if class_name == "self" || class_name == "parent" {
+                    class_name.clone()
+                } else {
+                    self.resolve_name(class_name)
+                };
+                let class_idx = self.add_constant(Zval::new_string(resolved_class));
+                let method_idx = self.add_constant(Zval::new_string(method.clone()));
+
+                // Initialize static method call
+                self.emit(
+                    Instruction::new(Opcode::InitStaticMethod)
+                        .with_operand1(Operand::Const(class_idx))
+                        .with_operand2(Operand::Const(method_idx)),
+                );
+
+                // Send arguments
+                for arg in args {
+                    let arg_tmp = self.compile_expr(arg)?;
+                    self.emit(
+                        Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                    );
+                }
+
+                // Execute static method call
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::DoStaticMethodCall)
+                        .with_operand1(Operand::Literal(args.len() as i64))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::Closure { params, return_type: _, use_vars, body } => {
+                // Compile closure body with independent compiler
+                let mut closure_compiler = Compiler::new();
+                for stmt in body {
+                    closure_compiler.compile_statement(stmt)?;
+                }
+                closure_compiler.emit(Instruction::new(Opcode::Return));
+
+                let closure_idx = self.closures.len();
+                self.closures.push(opcode::ClosureData {
+                    params: params.iter().map(|p| p.name.clone()).collect(),
+                    instructions: closure_compiler.instructions,
+                    constants: closure_compiler.constants,
+                    use_vars: use_vars.clone(),
+                });
+
+                let tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::CreateClosure)
+                        .with_operand1(Operand::Const(closure_idx as usize))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
+            ExprKind::ArrowFunction { params, return_type: _, expr } => {
+                let mut closure_compiler = Compiler::new();
+                let expr_tmp = closure_compiler.compile_expr(expr)?;
+                // Return the expression result
+                closure_compiler.emit(
+                    Instruction::new(Opcode::Return)
+                        .with_operand1(Operand::Tmp(expr_tmp)),
+                );
+
+                // Arrow functions auto-capture: collect all Variable references in the expr
+                let mut use_vars = Vec::new();
+                collect_variables(expr, &mut use_vars);
+                // Remove parameters from use_vars (they are not captures)
+                let param_names: Vec<String> = params.iter().map(|p| p.name.clone()).collect();
+                use_vars.retain(|v| !param_names.contains(v));
+
+                let closure_idx = self.closures.len();
+                self.closures.push(opcode::ClosureData {
+                    params: param_names,
+                    instructions: closure_compiler.instructions,
+                    constants: closure_compiler.constants,
+                    use_vars,
+                });
+
+                let tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::CreateClosure)
+                        .with_operand1(Operand::Const(closure_idx as usize))
+                        .with_result(tmp),
+                );
+                Ok(tmp)
+            }
+            ExprKind::PreIncrement(operand) => {
+                // Pre-increment: ++$x → $x = $x + 1, result is new value
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let var_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(var_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let result_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Add)
+                            .with_operand1(Operand::Tmp(var_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(result_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(result_tmp)),
+                    );
+                    Ok(result_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid pre-increment operand".to_string()))
+                }
+            }
+
+            ExprKind::PreDecrement(operand) => {
+                // Pre-decrement: --$x → $x = $x - 1, result is new value
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let var_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(var_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let result_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Sub)
+                            .with_operand1(Operand::Tmp(var_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(result_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(result_tmp)),
+                    );
+                    Ok(result_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid pre-decrement operand".to_string()))
+                }
+            }
+
+            ExprKind::PostIncrement(operand) => {
+                // Post-increment: $x++ → result is old value, then $x = $x + 1
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let old_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(old_val_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let new_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Add)
+                            .with_operand1(Operand::Tmp(old_val_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(new_val_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(new_val_tmp)),
+                    );
+                    Ok(old_val_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid post-increment operand".to_string()))
+                }
+            }
+
+            ExprKind::PostDecrement(operand) => {
+                // Post-decrement: $x-- → result is old value, then $x = $x - 1
+                if let ExprKind::Variable(name) = &operand.kind {
+                    let old_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_result(old_val_tmp),
+                    );
+                    let one_idx = self.add_constant(Zval::new_long(1));
+                    let one_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstLong)
+                            .with_operand1(Operand::Const(one_idx))
+                            .with_result(one_tmp),
+                    );
+                    let new_val_tmp = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::Sub)
+                            .with_operand1(Operand::Tmp(old_val_tmp))
+                            .with_operand2(Operand::Tmp(one_tmp))
+                            .with_result(new_val_tmp),
+                    );
+                    self.emit(
+                        Instruction::new(Opcode::StoreVar)
+                            .with_operand1(Operand::Var(name.clone()))
+                            .with_operand2(Operand::Tmp(new_val_tmp)),
+                    );
+                    Ok(old_val_tmp)
+                } else {
+                    Err(CompileError::UndefinedVariable("Invalid post-decrement operand".to_string()))
+                }
+            }
+
+            ExprKind::NullCoalesce { left, right } => {
+                // $a ?? $b: if $a is not null, use $a; otherwise use $b
+                let left_tmp = self.compile_expr(left)?;
+
+                // Check if left is null
+                let is_null_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::IsNull)
+                        .with_operand1(Operand::Tmp(left_tmp))
+                        .with_result(is_null_tmp),
+                );
+
+                // If not null, jump past the right-side evaluation
+                let jump_to_end = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::JmpZ)
+                        .with_operand1(Operand::Tmp(is_null_tmp))
+                        .with_operand2(Operand::JumpTarget(0)), // patched later
+                );
+
+                // Null case: evaluate right
+                let right_tmp = self.compile_expr(right)?;
+
+                // Store right into internal var
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_operand2(Operand::Tmp(right_tmp)),
+                );
+                let jump_past_left = self.instructions.len();
+                self.emit(
+                    Instruction::new(Opcode::Jmp)
+                        .with_operand1(Operand::JumpTarget(0)), // patched later
+                );
+
+                // Not-null case: store left value
+                let not_null_pc = self.instructions.len();
+                self.patch_jump_operand2(jump_to_end, not_null_pc);
+                self.emit(
+                    Instruction::new(Opcode::StoreVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_operand2(Operand::Tmp(left_tmp)),
+                );
+
+                // End: load result
+                let end_pc = self.instructions.len();
+                self.patch_jump_operand1(jump_past_left, end_pc);
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::LoadVar)
+                        .with_operand1(Operand::Var("__null_coalesce_result".to_string()))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+
+            ExprKind::ArrayAppend { array } => {
+                // $arr[] used as assignment target — handled in Assign compilation
+                // If we get here standalone, just compile the array expression
+                self.compile_expr(array)
+            }
+
+            ExprKind::Cast { target_type, expr } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let type_tag = match target_type {
+                    CastType::Int => 0i64,
+                    CastType::Float => 1i64,
+                    CastType::String => 2i64,
+                    CastType::Bool => 3i64,
+                    CastType::Array => 4i64,
+                };
+                let type_idx = self.add_constant(Zval::new_long(type_tag));
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::Cast)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_operand2(Operand::Const(type_idx))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
+            ExprKind::Instanceof { expr, class_name } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let class_idx = self.add_constant(Zval::new_string(class_name.clone()));
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::InstanceofCheck)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_operand2(Operand::Const(class_idx))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
+            ExprKind::Isset { args } => {
+                // isset($var) or isset($var1, $var2, ...) - all must be set
+                // For simplicity, compile first arg only for now
+                if let Some(first_arg) = args.first() {
+                    if let ExprKind::Variable(name) = &first_arg.kind {
+                        let result_tmp = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::IssetCheck)
+                                .with_operand1(Operand::Var(name.clone()))
+                                .with_result(result_tmp),
+                        );
+
+                        // If multiple args, AND them together
+                        if args.len() > 1 {
+                            for arg in &args[1..] {
+                                if let ExprKind::Variable(name2) = &arg.kind {
+                                    let next_tmp = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::IssetCheck)
+                                            .with_operand1(Operand::Var(name2.clone()))
+                                            .with_result(next_tmp),
+                                    );
+                                    let and_tmp = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::BoolAnd)
+                                            .with_operand1(Operand::Tmp(result_tmp))
+                                            .with_operand2(Operand::Tmp(next_tmp))
+                                            .with_result(and_tmp),
+                                    );
+                                    // We need to return the combined result
+                                    // Reuse result_tmp for the running AND
+                                    self.emit(
+                                        Instruction::new(Opcode::StoreVar)
+                                            .with_operand1(Operand::Var("__isset_result".to_string()))
+                                            .with_operand2(Operand::Tmp(and_tmp)),
+                                    );
+                                    let reload = self.alloc_temp();
+                                    self.emit(
+                                        Instruction::new(Opcode::LoadVar)
+                                            .with_operand1(Operand::Var("__isset_result".to_string()))
+                                            .with_result(reload),
+                                    );
+                                    return Ok(reload);
+                                }
+                            }
+                        }
+                        Ok(result_tmp)
+                    } else {
+                        // For non-variable args, evaluate and check not null
+                        let val_tmp = self.compile_expr(first_arg)?;
+                        let is_null = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::IsNull)
+                                .with_operand1(Operand::Tmp(val_tmp))
+                                .with_result(is_null),
+                        );
+                        let result_tmp = self.alloc_temp();
+                        self.emit(
+                            Instruction::new(Opcode::BoolNot)
+                                .with_operand1(Operand::Tmp(is_null))
+                                .with_result(result_tmp),
+                        );
+                        Ok(result_tmp)
+                    }
+                } else {
+                    // No args, return false
+                    let idx = self.add_constant(Zval::new_bool(false));
+                    let result = self.alloc_temp();
+                    self.emit(
+                        Instruction::new(Opcode::ConstBool)
+                            .with_operand1(Operand::Const(idx))
+                            .with_result(result),
+                    );
+                    Ok(result)
+                }
+            }
+
+            ExprKind::Empty { expr } => {
+                let expr_tmp = self.compile_expr(expr)?;
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::EmptyCheck)
+                        .with_operand1(Operand::Tmp(expr_tmp))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
+
+            ExprKind::Include { path, include_type } => {
+                // Compile the path expression (pushes filename onto stack)
+                let path_tmp = self.compile_expr(path)?;
+
+                // Encode include type as a constant
+                let type_val = match include_type {
+                    IncludeType::Include => 0i64,
+                    IncludeType::IncludeOnce => 1i64,
+                    IncludeType::Require => 2i64,
+                    IncludeType::RequireOnce => 3i64,
+                };
+                let type_idx = self.add_constant(Zval::new_long(type_val));
+
+                let result_tmp = self.alloc_temp();
+                self.emit(
+                    Instruction::new(Opcode::IncludeOrEval)
+                        .with_operand1(Operand::Tmp(path_tmp))
+                        .with_operand2(Operand::Const(type_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+
+            ExprKind::List { .. } => {
+                // List expressions should only appear as assignment targets.
+                // If used standalone, return null.
+                let result_tmp = self.alloc_temp();
+                let null_idx = self.add_constant(Zval::new_null());
+                self.emit(
+                    Instruction::new(Opcode::ConstNull)
+                        .with_operand1(Operand::Const(null_idx))
+                        .with_result(result_tmp),
+                );
+                Ok(result_tmp)
+            }
         }
     }
 
@@ -943,5 +1755,312 @@ impl Compiler {
     fn add_constant(&mut self, value: Zval) -> usize {
         self.constants.push(value);
         self.constants.len() - 1
+    }
+
+    /// Patch a jump target in operand1 of an already-emitted instruction.
+    fn patch_jump_operand1(&mut self, instruction_idx: usize, target: usize) {
+        self.instructions[instruction_idx].operand1 = Some(Operand::JumpTarget(target));
+    }
+
+    /// Patch a jump target in operand2 of an already-emitted instruction.
+    fn patch_jump_operand2(&mut self, instruction_idx: usize, target: usize) {
+        self.instructions[instruction_idx].operand2 = Some(Operand::JumpTarget(target));
+    }
+
+    /// Patch all break/continue positions from a loop context.
+    /// `break_target` is where break jumps to (loop end).
+    /// `continue_target` is where continue jumps to (loop start or increment).
+    fn patch_loop_jumps(&mut self, loop_ctx: LoopContext, break_target: usize, continue_target: usize) {
+        for pos in loop_ctx.break_positions {
+            self.patch_jump_operand1(pos, break_target);
+        }
+        for pos in loop_ctx.continue_positions {
+            self.patch_jump_operand1(pos, continue_target);
+        }
+    }
+
+    /// Compile a list of properties with default values into ClassProperty entries.
+    fn compile_properties(&mut self, properties: &[Property]) -> Result<Vec<ClassProperty>, CompileError> {
+        let mut compiled = Vec::new();
+        for prop in properties {
+            let default_value = if let Some(expr) = &prop.default_value {
+                let mut prop_compiler = Compiler::new();
+                let _tmp = prop_compiler.compile_expr(expr)?;
+                if !prop_compiler.constants.is_empty() {
+                    Some(prop_compiler.constants[0].clone())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            compiled.push(ClassProperty {
+                name: prop.name.clone(),
+                visibility: prop.visibility,
+                is_static: prop.is_static,
+                default_value,
+            });
+        }
+        Ok(compiled)
+    }
+
+    /// Compile a list of methods into ClassMethod entries.
+    fn compile_methods(&mut self, methods: &[Method]) -> Result<Vec<ClassMethod>, CompileError> {
+        let mut compiled = Vec::new();
+        for method in methods {
+            if method.is_abstract {
+                continue;
+            }
+            let mut method_compiler = Compiler::new();
+            for stmt in &method.body {
+                method_compiler.compile_statement(stmt)?;
+            }
+            method_compiler.emit(Instruction::new(Opcode::Return));
+            self.closures.append(&mut method_compiler.closures);
+            compiled.push(ClassMethod {
+                name: method.name.clone(),
+                visibility: method.visibility,
+                is_static: method.is_static,
+                params: method.params.iter().map(|p| p.name.clone()).collect(),
+                instructions: method_compiler.instructions,
+                constants: method_compiler.constants,
+                exception_table: method_compiler.exception_table,
+            });
+        }
+        Ok(compiled)
+    }
+}
+
+/// Recursively collect all variable names referenced in an expression
+fn collect_variables(expr: &Expr, vars: &mut Vec<String>) {
+    match &expr.kind {
+        ExprKind::Variable(name) => {
+            if !vars.contains(name) {
+                vars.push(name.clone());
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            collect_variables(left, vars);
+            collect_variables(right, vars);
+        }
+        ExprKind::Call { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Assign { target, value } => {
+            collect_variables(target, vars);
+            collect_variables(value, vars);
+        }
+        ExprKind::Unary { operand, .. } => {
+            collect_variables(operand, vars);
+        }
+        ExprKind::Ternary { condition, then_expr, else_expr } => {
+            collect_variables(condition, vars);
+            collect_variables(then_expr, vars);
+            collect_variables(else_expr, vars);
+        }
+        ExprKind::ArrayLiteral { elements } => {
+            for element in elements {
+                match element {
+                    ArrayElement::Value(v) => collect_variables(v, vars),
+                    ArrayElement::KeyValue { key, value } => {
+                        collect_variables(key, vars);
+                        collect_variables(value, vars);
+                    }
+                }
+            }
+        }
+        ExprKind::ArrayAccess { array, index } => {
+            collect_variables(array, vars);
+            collect_variables(index, vars);
+        }
+        ExprKind::PropertyAccess { object, .. } => {
+            collect_variables(object, vars);
+        }
+        ExprKind::MethodCall { object, args, .. } => {
+            collect_variables(object, vars);
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::StaticPropertyAccess { .. } => {
+            // Static properties don't reference local variables
+        }
+        ExprKind::StaticMethodCall { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::New { args, .. } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Closure { body, .. } => {
+            // Don't recurse into nested closures - they have their own scope
+            // Only collect from use_vars which are already captured
+            for stmt in body {
+                collect_variables_from_statement(stmt, vars);
+            }
+        }
+        ExprKind::ArrowFunction { expr, .. } => {
+            // Recurse into arrow function expressions
+            collect_variables(expr, vars);
+        }
+        ExprKind::Include { path, .. } => {
+            collect_variables(path, vars);
+        }
+        ExprKind::PreIncrement(operand) | ExprKind::PreDecrement(operand) |
+        ExprKind::PostIncrement(operand) | ExprKind::PostDecrement(operand) => {
+            collect_variables(operand, vars);
+        }
+        ExprKind::NullCoalesce { left, right } => {
+            collect_variables(left, vars);
+            collect_variables(right, vars);
+        }
+        ExprKind::ArrayAppend { array } => {
+            collect_variables(array, vars);
+        }
+        ExprKind::Cast { expr, .. } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::Instanceof { expr, .. } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::Isset { args } => {
+            for arg in args {
+                collect_variables(arg, vars);
+            }
+        }
+        ExprKind::Empty { expr } => {
+            collect_variables(expr, vars);
+        }
+        ExprKind::List { variables } => {
+            for var_opt in variables {
+                if let Some(var_expr) = var_opt {
+                    collect_variables(var_expr, vars);
+                }
+            }
+        }
+        _ => {} // Literals and other expressions don't reference variables
+    }
+}
+
+/// Helper to collect variables from statements (used for closure bodies)
+fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
+    match &stmt.kind {
+        StatementKind::Expression(expr) => collect_variables(expr, vars),
+        StatementKind::Echo(exprs) => {
+            for expr in exprs {
+                collect_variables(expr, vars);
+            }
+        }
+        StatementKind::If { condition, then_block, elseif_blocks, else_block } => {
+            collect_variables(condition, vars);
+            for s in then_block {
+                collect_variables_from_statement(s, vars);
+            }
+            for (cond, block) in elseif_blocks {
+                collect_variables(cond, vars);
+                for s in block {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(block) = else_block {
+                for s in block {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::While { condition, body } => {
+            collect_variables(condition, vars);
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::For { init, condition, increment, body } => {
+            for i in init {
+                collect_variables(i, vars);
+            }
+            if let Some(c) = condition {
+                collect_variables(c, vars);
+            }
+            for inc in increment {
+                collect_variables(inc, vars);
+            }
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Foreach { array, body, .. } => {
+            collect_variables(array, vars);
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Return(Some(expr)) => {
+            collect_variables(expr, vars);
+        }
+        StatementKind::Function { body, .. } => {
+            // Don't recurse into nested functions - they have their own scope
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+        }
+        StatementKind::Class { .. } => {
+            // Don't recurse into class definitions
+        }
+        StatementKind::Interface { .. } | StatementKind::Trait { .. } => {
+            // Don't recurse into interface/trait definitions
+        }
+        StatementKind::NamespaceDecl { .. } | StatementKind::UseImport { .. } => {
+            // No variables to collect
+        }
+        StatementKind::Switch { expr, cases, default } => {
+            collect_variables(expr, vars);
+            for case in cases {
+                collect_variables(&case.value, vars);
+                for s in &case.body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(body) = default {
+                for s in body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::DoWhile { body, condition } => {
+            for s in body {
+                collect_variables_from_statement(s, vars);
+            }
+            collect_variables(condition, vars);
+        }
+        StatementKind::ConstDecl { value, .. } => {
+            collect_variables(value, vars);
+        }
+        StatementKind::Global { .. } | StatementKind::Unset { .. } => {
+            // Global/unset don't introduce new variable references to collect
+        }
+        StatementKind::TryCatch { try_block, catches, finally_block } => {
+            for s in try_block {
+                collect_variables_from_statement(s, vars);
+            }
+            for catch_clause in catches {
+                for s in &catch_clause.body {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+            if let Some(finally_stmts) = finally_block {
+                for s in finally_stmts {
+                    collect_variables_from_statement(s, vars);
+                }
+            }
+        }
+        StatementKind::Throw(expr) => {
+            collect_variables(expr, vars);
+        }
+        _ => {}
     }
 }

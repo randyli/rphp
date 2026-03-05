@@ -91,3 +91,114 @@
 # 1. Create PHP file in tests/fixtures/
 # 2. Add entry here: filename.php:expected_output
 # 3. Run: ./run_tests.sh
+40_static_method.php:Hello
+41_static_property.php:10
+42_static_self.php:5
+43_static_math.php:14
+44_type_declaration_basic.php:15HelloWorld1
+45_type_declaration_class.php:Alice is 3030
+46_type_nullable.php:42test
+47_type_union.php:Number: 42Number: 3.14
+48_type_mixed_void.php:test42
+49_type_array_object.php:5
+50_abstract_interface.php:78.5 Drawing a red circle red
+
+# =============================================================================
+# Closures & Anonymous Functions (Tests 51-55)
+# =============================================================================
+# Anonymous functions, arrow functions, use() capture, and higher-order functions
+
+51_closure_basic.php:10Hello World
+52_closure_use.php:Hello WorldHello World
+53_closure_arrow.php:101230
+54_closure_callback.php:30215
+55_closure_nested.php:1514105
+
+# =============================================================================
+# Exception Handling (Tests 56-60)
+# =============================================================================
+# Try/catch/finally, throw, exception hierarchy, and stack unwinding
+
+56_try_catch_basic.php:beforesomething went wrongafter
+57_try_catch_finally.php:caughtfinally1okfinally2
+58_exception_hierarchy.php:custom errorspecific
+59_exception_multicatch.php:TypeErrorvalue error
+60_exception_rethrow.php:deep errorrethrown
+
+# =============================================================================
+# Traits (Tests 61-64)
+# =============================================================================
+# Trait declarations, usage, multiple traits, and property support
+
+61_trait_basic.php:Hello
+62_trait_multiple.php:saywalk
+63_trait_override.php:customtrait
+64_trait_properties.php:AliceAlice
+
+# =============================================================================
+# Include/Require (Tests 65-66)
+# =============================================================================
+# File inclusion and once-tracking
+
+65_include_basic.php:Hello WorldHi PHP
+66_require_once.php:42
+
+# =============================================================================
+# Namespaces (Tests 67-68)
+# =============================================================================
+# Namespace declarations and use imports
+
+67_namespace_basic.php:Alice
+68_namespace_use.php:Mr. Bob
+
+# =============================================================================
+# Expression Extensions (Tests 69-78)
+# =============================================================================
+# Compound assignment, increment/decrement, null coalescing, spaceship, array append
+
+69_compound_assignment.php:15122462Hello World
+70_increment_decrement.php:66676665
+71_inc_dec_expressions.php:108464
+72_null_coalesce.php:defaulthellofallback
+73_spaceship.php:-110-110
+74_array_append.php:3firstsecondthird102030
+75_compound_assign_array.php:151560hello world
+76_compound_assign_property.php:5312counter_v2
+77_null_coalesce_chain.php:foundfirst42
+78_mixed_expressions.php:10-1default_itemResult: OK
+
+# =============================================================================
+# Control Flow & Language Constructs (Tests 79-86)
+# =============================================================================
+# Switch/case, do-while, type casting, instanceof, constants, global, isset/empty/unset
+
+79_switch_case.php:twodefaulthi
+80_do_while.php:151003
+81_type_casting.php:4233.5123truefalse
+82_instanceof.php:isDogisAnimalnotDog
+83_constants.php:3Hello75
+84_global_keyword.php:10helloworld
+85_isset_empty_unset.php:setnotsetempty1empty2notemptyunset
+86_switch_advanced.php:first60default
+
+# =============================================================================
+# String & Advanced Features (Tests 87-92)
+# =============================================================================
+# String interpolation, list destructuring, for multi-expressions
+
+87_string_interpolation.php:Hello WorldCount: 42foo and bar
+88_list_destructuring.php:102030
+89_short_list.php:12320
+90_for_multi_expr.php:1098
+91_string_interp_complex.php:Language: PHP value=42 price=$100
+92_combined_features.php:Name: Alice8Hi Alice!
+
+# =============================================================================
+# Inline HTML / PHP Tags (Tests 93-96)
+# =============================================================================
+# Mixed HTML and PHP content, control flow across tags, loops with inline HTML
+
+93_inline_html_basic.php:<p>hello</p>world
+94_inline_html_multi.php:BDAC
+95_inline_html_control.php:YES!
+96_inline_html_loop.php:[a][b][c]

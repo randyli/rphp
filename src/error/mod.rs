@@ -1,3 +1,5 @@
+//! Error types for each pipeline stage: LexerError, ParseError, CompileError, and RuntimeError.
+
 use std::fmt;
 
 /// Lexical analysis error

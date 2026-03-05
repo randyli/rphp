@@ -1,5 +1,7 @@
 use std::rc::Rc;
 use std::cell::RefCell;
+use std::collections::HashMap;
+use crate::zend::compiler::opcode::Instruction;
 
 /// PHP value type tag
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -14,6 +16,7 @@ pub enum ZvalType {
     Object,     // object
     Resource,   // resource
     Reference,  // reference
+    Closure,    // closure/anonymous function
 }
 
 /// Zval value part
@@ -29,6 +32,16 @@ pub enum ZvalValue {
     Object(Rc<RefCell<super::ZendObject>>),
     Resource(Rc<RefCell<String>>),
     Reference(Rc<RefCell<Zval>>),
+    Closure(Rc<RefCell<ClosureValue>>),
+}
+
+/// Runtime closure value - holds compiled body + captured variable values
+#[derive(Debug, Clone)]
+pub struct ClosureValue {
+    pub params: Vec<String>,
+    pub instructions: Vec<Instruction>,
+    pub constants: Vec<Zval>,
+    pub captured_vars: HashMap<String, Zval>,  // captured values from use()
 }
 
 /// Main Zval structure
@@ -119,6 +132,15 @@ impl Zval {
         }
     }
 
+    pub fn new_closure(closure_val: ClosureValue) -> Self {
+        Zval {
+            value: ZvalValue::Closure(Rc::new(RefCell::new(closure_val))),
+            type_info: ZvalType::Closure,
+            refcount: 1,
+            is_ref: false,
+        }
+    }
+
     pub fn addref(&mut self) {
         self.refcount += 1;
     }
@@ -189,6 +211,7 @@ impl Zval {
             }
             ZvalValue::Resource(_) => "Resource".to_string(),
             ZvalValue::Reference(r) => r.borrow().to_string(),
+            ZvalValue::Closure(_) => "Closure".to_string(),
         }
     }
 }
