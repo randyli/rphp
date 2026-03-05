@@ -53,8 +53,8 @@ pub struct ZendVM {
     response_headers: Vec<(String, String)>,
     response_code: u16,
 
-    // Extensions (shared across requests via Arc)
-    extensions: Vec<Arc<dyn crate::ext::Extension>>,
+    // Extension function lookup: function_name -> Arc<Extension>  (O(1) dispatch)
+    extension_functions: HashMap<String, Arc<dyn crate::ext::Extension>>,
 }
 
 struct ExecutionFrame {
@@ -130,7 +130,7 @@ impl ZendVM {
             output_buffer: None,
             response_headers: Vec::new(),
             response_code: 200,
-            extensions: Vec::new(),
+            extension_functions: HashMap::new(),
         }
     }
 
@@ -140,7 +140,13 @@ impl ZendVM {
 
     /// Inject extensions (shared across requests via Arc).
     pub fn with_extensions(&mut self, extensions: Vec<Arc<dyn crate::ext::Extension>>) {
-        self.extensions = extensions;
+        let mut map = HashMap::new();
+        for ext in &extensions {
+            for func_name in ext.functions() {
+                map.insert(func_name.to_string(), Arc::clone(ext));
+            }
+        }
+        self.extension_functions = map;
     }
 
     /// Enable web mode: activates output buffering and injects superglobals.
@@ -1992,13 +1998,11 @@ impl ZendVM {
             }
         }
 
-        // Try extension functions
-        for ext in &self.extensions {
-            if ext.functions().contains(&name) {
-                let handle = tokio::runtime::Handle::current();
-                let result = ext.call(name, args, lineno, &handle)?;
-                return Ok(Some(result));
-            }
+        // Try extension functions (O(1) HashMap lookup)
+        if let Some(ext) = self.extension_functions.get(name) {
+            let handle = tokio::runtime::Handle::current();
+            let result = ext.call(name, args, lineno, &handle)?;
+            return Ok(Some(result));
         }
 
         // Handle callback-based array functions that need access to self.call_user_function
