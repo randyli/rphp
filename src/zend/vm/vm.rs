@@ -1,11 +1,13 @@
 use crate::error::RuntimeError;
 use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, FOREACH_INDEX_PREFIX};
 use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
-use crate::zend::types::{Zval, ZvalValue};
+use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use super::{WebContext, WebResponse};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 /// Include type constants matching compiler encoding in IncludeOrEval opcode.
@@ -2259,6 +2261,186 @@ impl ZendVM {
                     self.set_response_code(code);
                     Ok(Some(Zval::new_long(code as i64)))
                 }
+            }
+
+            // sort($arr) - Sort array in place by values (ascending)
+            "sort" => {
+                if args.is_empty() {
+                    return Err(RuntimeError::new("sort() expects at least 1 parameter".to_string(), lineno));
+                }
+                if let ZvalValue::Array(arr) = &args[0].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.sort_by(|a, b| {
+                        let a_str = a.1.to_string();
+                        let b_str = b.1.to_string();
+                        // Try numeric comparison first
+                        match (a.1.value.clone(), b.1.value.clone()) {
+                            (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => a_n.cmp(&b_n),
+                            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => a_f.partial_cmp(&b_f).unwrap_or(std::cmp::Ordering::Equal),
+                            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => (a_n as f64).partial_cmp(&b_f).unwrap_or(std::cmp::Ordering::Equal),
+                            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => a_f.partial_cmp(&(b_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
+                            _ => a_str.cmp(&b_str),
+                        }
+                    });
+                    // Reindex with 0..n
+                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
+                        elem.0 = ArrayKey::Long(i as i64);
+                    }
+                    arr_ref.next_index = arr_ref.elements.len();
+                    return Ok(Some(Zval::new_bool(true)));
+                }
+                Err(RuntimeError::new("sort() expects parameter 1 to be array".to_string(), lineno))
+            }
+
+            // rsort($arr) - Sort array in place by values (descending)
+            "rsort" => {
+                if args.is_empty() {
+                    return Err(RuntimeError::new("rsort() expects at least 1 parameter".to_string(), lineno));
+                }
+                if let ZvalValue::Array(arr) = &args[0].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.sort_by(|a, b| {
+                        match (a.1.value.clone(), b.1.value.clone()) {
+                            (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => b_n.cmp(&a_n),
+                            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => b_f.partial_cmp(&a_f).unwrap_or(std::cmp::Ordering::Equal),
+                            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => b_f.partial_cmp(&(a_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
+                            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => (b_n as f64).partial_cmp(&a_f).unwrap_or(std::cmp::Ordering::Equal),
+                            _ => b.1.to_string().cmp(&a.1.to_string()),
+                        }
+                    });
+                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
+                        elem.0 = ArrayKey::Long(i as i64);
+                    }
+                    arr_ref.next_index = arr_ref.elements.len();
+                    return Ok(Some(Zval::new_bool(true)));
+                }
+                Err(RuntimeError::new("rsort() expects parameter 1 to be array".to_string(), lineno))
+            }
+
+            // ksort($arr) - Sort array by keys
+            "ksort" => {
+                if args.is_empty() {
+                    return Err(RuntimeError::new("ksort() expects at least 1 parameter".to_string(), lineno));
+                }
+                if let ZvalValue::Array(arr) = &args[0].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.sort_by(|a, b| {
+                        a.0.to_string().cmp(&b.0.to_string())
+                    });
+                    return Ok(Some(Zval::new_bool(true)));
+                }
+                Err(RuntimeError::new("ksort() expects parameter 1 to be array".to_string(), lineno))
+            }
+
+            // usort($arr, $callback) - Sort array with user comparison function
+            "usort" => {
+                if args.len() != 2 {
+                    return Err(RuntimeError::new("usort() expects exactly 2 parameters".to_string(), lineno));
+                }
+                let callback = args[1].clone();
+                let is_closure = matches!(&callback.value, ZvalValue::Closure(_));
+                let func_name = if !is_closure {
+                    match &callback.value {
+                        ZvalValue::String(s) => Some(s.borrow().val.clone()),
+                        _ => return Err(RuntimeError::new("usort() expects parameter 2 to be a valid callback".to_string(), lineno)),
+                    }
+                } else {
+                    None
+                };
+
+                if let ZvalValue::Array(arr) = &args[0].value {
+                    // Collect elements, sort, write back
+                    let mut elements: Vec<(ArrayKey, Zval)> = {
+                        let arr_ref = arr.borrow();
+                        arr_ref.elements.clone()
+                    };
+
+                    // Bubble sort using callback (stable, simple, avoids borrowing issues)
+                    let len = elements.len();
+                    for i in 0..len {
+                        for j in 0..len - 1 - i {
+                            let cmp_result = if is_closure {
+                                self.call_closure_zval(&callback, vec![elements[j].1.clone(), elements[j + 1].1.clone()], lineno)?
+                            } else {
+                                self.call_user_function(func_name.as_ref().unwrap(), vec![elements[j].1.clone(), elements[j + 1].1.clone()])?
+                            };
+                            if cmp_result.to_long() > 0 {
+                                elements.swap(j, j + 1);
+                            }
+                        }
+                    }
+
+                    // Reindex and write back
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.clear();
+                    for (i, (_, val)) in elements.into_iter().enumerate() {
+                        arr_ref.elements.push((ArrayKey::Long(i as i64), val));
+                    }
+                    arr_ref.next_index = arr_ref.elements.len();
+                    return Ok(Some(Zval::new_bool(true)));
+                }
+                Err(RuntimeError::new("usort() expects parameter 1 to be array".to_string(), lineno))
+            }
+
+            // array_splice(&$arr, $offset, $length?, $replacement?) - Remove/replace part of array
+            "array_splice" => {
+                if args.len() < 2 || args.len() > 4 {
+                    return Err(RuntimeError::new("array_splice() expects 2-4 parameters".to_string(), lineno));
+                }
+                if let ZvalValue::Array(arr) = &args[0].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    let len = arr_ref.elements.len() as i64;
+                    let mut offset = args[1].to_long();
+                    if offset < 0 {
+                        offset = (len + offset).max(0);
+                    }
+                    let offset = offset.min(len) as usize;
+
+                    let remove_len = if args.len() >= 3 {
+                        let l = args[2].to_long();
+                        if l < 0 {
+                            ((len - offset as i64) + l).max(0) as usize
+                        } else {
+                            l as usize
+                        }
+                    } else {
+                        arr_ref.elements.len().saturating_sub(offset)
+                    };
+
+                    // Collect removed elements for return
+                    let end = (offset + remove_len).min(arr_ref.elements.len());
+                    let removed: Vec<(ArrayKey, Zval)> = arr_ref.elements.drain(offset..end).collect();
+
+                    // Insert replacement elements
+                    if args.len() == 4 {
+                        if let ZvalValue::Array(repl) = &args[3].value {
+                            let repl_ref = repl.borrow();
+                            let repl_elements: Vec<Zval> = repl_ref.elements.iter().map(|(_, v)| v.clone()).collect();
+                            for (i, val) in repl_elements.into_iter().enumerate() {
+                                arr_ref.elements.insert(offset + i, (ArrayKey::Long(0), val));
+                            }
+                        }
+                    }
+
+                    // Reindex
+                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
+                        elem.0 = ArrayKey::Long(i as i64);
+                    }
+                    arr_ref.next_index = arr_ref.elements.len();
+
+                    // Build return value (removed elements)
+                    let mut result = ZendArray::new();
+                    for (_, val) in removed {
+                        result.push(val);
+                    }
+                    return Ok(Some(Zval {
+                        value: ZvalValue::Array(Rc::new(RefCell::new(result))),
+                        type_info: crate::zend::types::ZvalType::Array,
+                        refcount: 1,
+                        is_ref: false,
+                    }));
+                }
+                Err(RuntimeError::new("array_splice() expects parameter 1 to be array".to_string(), lineno))
             }
 
             _ => Ok(None) // Not a builtin function
