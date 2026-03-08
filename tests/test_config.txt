@@ -202,3 +202,42 @@
 94_inline_html_multi.php:BDAC
 95_inline_html_control.php:YES!
 96_inline_html_loop.php:[a][b][c]
+
+# =============================================================================
+# Standard Library Expansion - Batch 1: Array Functions (Test 97)
+# =============================================================================
+# array_slice, array_unique, array_search, array_key_exists, array_combine,
+# array_flip, array_fill, range, array_diff, array_intersect, sort, rsort,
+# ksort, usort, array_chunk, array_pad, array_column, array_splice
+
+97_array_functions2.php:3204024032notfound13ac3xx51543321551apple1532150AliceCharlie31422DONE
+
+# =============================================================================
+# Standard Library Expansion - Batch 2: JSON Functions (Test 98)
+# =============================================================================
+
+98_json_functions.php:42|"hello"|true|null|[1,2,3]|{"age":30,"name":"Alice"}|{"users":[{"id":1,"name":"Bob"},{"id":2,"name":"Carol"}]}|Alice30|32|330yes|12testDONE
+
+# =============================================================================
+# Standard Library Expansion - Batch 3: String Functions (Test 99)
+# =============================================================================
+
+99_string_functions2.php:ynyy|ababab|005hi   |3heo|Hellohello|hihi|9|1,234,567.89|2|3|65B|a9993e364706816aba3e25717850c26c9cd0d89d|SGVsbG8gV29ybGQ=|Hello World|hello+world%26foo%3Dbar|hello world&foo=bar|DONE
+
+# =============================================================================
+# Standard Library Expansion - Batch 4: Regex Functions (Test 100)
+# =============================================================================
+
+100_regex_functions.php:1|0|1|132024-03202403|3|3|hello PHP|world hello|hi World|abc|3onethree|2ab:c:d|DONE
+
+# =============================================================================
+# Standard Library Expansion - Batch 5: File Functions (Test 101)
+# =============================================================================
+
+101_file_functions.php:mkdir_ok|y|11|Hello World|existsfile|11|copiedHello World|renamedyn|file.txt|file|/path/to|/path/tofile.txttxtfile|3|hello world|deln|DONE
+
+# =============================================================================
+# Standard Library Expansion - Batch 6: Type & Misc Functions (Test 102)
+# =============================================================================
+
+102_type_functions.php:integerstringdoublebooleanNULLarray|yyyyyyyn|421233.14tf|454.574|3ac|321|7|hello|DONE

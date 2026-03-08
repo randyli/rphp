@@ -566,7 +566,11 @@ impl Lexer {
                     '\\' => '\\',
                     '"' => '"',
                     '$' => '$',
-                    c => c,
+                    c => {
+                        // Unrecognized escape: preserve backslash (PHP behavior)
+                        current_str.push('\\');
+                        c
+                    }
                 };
                 current_str.push(escaped);
                 self.advance();

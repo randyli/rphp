@@ -123,6 +123,16 @@ impl Zval {
         }
     }
 
+    /// Create a Zval wrapping an existing ZendArray.
+    pub fn new_array_from(arr: super::ZendArray) -> Self {
+        Zval {
+            value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
+            type_info: ZvalType::Array,
+            refcount: 1,
+            is_ref: false,
+        }
+    }
+
     pub fn new_object(class_name: String) -> Self {
         Zval {
             value: ZvalValue::Object(Rc::new(RefCell::new(super::ZendObject::new(class_name)))),
