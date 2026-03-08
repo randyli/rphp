@@ -210,7 +210,7 @@
 # array_flip, array_fill, range, array_diff, array_intersect, sort, rsort,
 # ksort, usort, array_chunk, array_pad, array_column, array_splice
 
-97_array_functions2.php:3204024032notfound13ac3xx515433215511532150AliceCharlie31422DONE
+97_array_functions2.php:3204024032notfound13ac3xx51543321551apple1532150AliceCharlie31422DONE
 
 # =============================================================================
 # Standard Library Expansion - Batch 2: JSON Functions (Test 98)
@@ -228,7 +228,7 @@
 # Standard Library Expansion - Batch 4: Regex Functions (Test 100)
 # =============================================================================
 
-100_regex_functions.php:1|0|1|32024-03202403|3|3|hello PHP|world hello|hi World|abc|3onethree|2ab:c:d|DONE
+100_regex_functions.php:1|0|1|132024-03202403|3|3|hello PHP|world hello|hi World|abc|3onethree|2ab:c:d|DONE
 
 # =============================================================================
 # Standard Library Expansion - Batch 5: File Functions (Test 101)

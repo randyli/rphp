@@ -1,13 +1,11 @@
 use crate::error::RuntimeError;
 use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, FOREACH_INDEX_PREFIX};
 use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
-use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
+use crate::zend::types::{Zval, ZvalValue, ArrayKey};
 use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use super::{WebContext, WebResponse};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-use std::cell::RefCell;
 use std::sync::Arc;
 
 /// Include type constants matching compiler encoding in IncludeOrEval opcode.
@@ -57,6 +55,9 @@ pub struct ZendVM {
 
     // Extension function lookup: function_name -> Arc<Extension>  (O(1) dispatch)
     extension_functions: HashMap<String, Arc<dyn crate::ext::Extension>>,
+
+    // Cached debug flag (avoids repeated std::env::var calls per instruction)
+    debug: bool,
 }
 
 struct ExecutionFrame {
@@ -133,6 +134,7 @@ impl ZendVM {
             response_headers: Vec::new(),
             response_code: 200,
             extension_functions: HashMap::new(),
+            debug: std::env::var("RPHP_DEBUG").is_ok(),
         }
     }
 
@@ -153,50 +155,38 @@ impl ZendVM {
 
     /// Enable web mode: activates output buffering and injects superglobals.
     pub fn with_web_context(&mut self, ctx: WebContext) {
-        use crate::zend::types::{ZendArray, ArrayKey, ZvalType};
-        use std::rc::Rc;
-        use std::cell::RefCell;
+        use crate::zend::types::{ZendArray, ArrayKey};
 
         // Enable output buffering
         self.output_buffer = Some(Vec::new());
-
-        // Helper: convert ZendArray to Zval
-        fn array_to_zval(arr: ZendArray) -> Zval {
-            Zval {
-                value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
-                type_info: ZvalType::Array,
-                refcount: 1,
-                is_ref: false,
-            }
-        }
 
         // Build $_GET
         let mut get_array = ZendArray::new();
         for (k, v) in &ctx.get {
             get_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_GET".to_string(), array_to_zval(get_array));
+        self.global_symbol_table.insert("_GET".to_string(), Zval::new_array_from(get_array));
 
         // Build $_POST
         let mut post_array = ZendArray::new();
         for (k, v) in &ctx.post {
             post_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_POST".to_string(), array_to_zval(post_array));
+        self.global_symbol_table.insert("_POST".to_string(), Zval::new_array_from(post_array));
 
         // Build $_SERVER
         let mut server_array = ZendArray::new();
         for (k, v) in &ctx.server {
             server_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_SERVER".to_string(), array_to_zval(server_array));
+        self.global_symbol_table.insert("_SERVER".to_string(), Zval::new_array_from(server_array));
 
         // Build $_COOKIE
         let mut cookie_array = ZendArray::new();
         for (k, v) in &ctx.cookies {
             cookie_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_COOKIE".to_string(), array_to_zval(cookie_array));
+        self.global_symbol_table.insert("_COOKIE".to_string(), Zval::new_array_from(cookie_array));
     }
 
     /// Execute script in web mode and return the collected response.
@@ -360,7 +350,7 @@ impl ZendVM {
     }
 
     fn execute_instruction(&mut self, inst: Instruction) -> Result<(), RuntimeError> {
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] Executing PC={}, inst={:?}", self.current_frame.pc - 1, inst);
         }
         match inst.opcode {
@@ -389,7 +379,7 @@ impl ZendVM {
                     (&inst.operand1, &inst.operand2)
                 {
                     let value = self.get_temp(*tmp_idx, inst.lineno)?;
-                    if std::env::var("RPHP_DEBUG").is_ok() {
+                    if self.debug {
                         eprintln!("[DEBUG] StoreVar {} <- {:?}", name, value);
                     }
                     self.set_var(name.clone(), value);
@@ -506,7 +496,7 @@ impl ZendVM {
             Opcode::Echo => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
                     let value = self.get_temp(tmp_idx, inst.lineno)?;
-                    if std::env::var("RPHP_DEBUG").is_ok() {
+                    if self.debug {
                         eprintln!("[DEBUG] Echo value: {:?}", value);
                     }
                     let text = value.to_string();
@@ -697,7 +687,7 @@ impl ZendVM {
             Opcode::DoFcall => {
                 if let Some(call) = self.current_frame.pending_call.take() {
                     let result = self.call_function(&call.function_name, call.args, inst.lineno)?;
-                    if std::env::var("RPHP_DEBUG").is_ok() {
+                    if self.debug {
                         eprintln!("[DEBUG] DoFcall got return value: {:?}", result);
                     }
                     if let Some(result_idx) = inst.result {
@@ -709,12 +699,12 @@ impl ZendVM {
             Opcode::Return => {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
                     let value = self.get_temp(tmp_idx, inst.lineno)?;
-                    if std::env::var("RPHP_DEBUG").is_ok() {
+                    if self.debug {
                         eprintln!("[DEBUG] Return setting return_value to: {:?}", value);
                     }
                     self.current_frame.return_value = Some(value);
                 } else {
-                    if std::env::var("RPHP_DEBUG").is_ok() {
+                    if self.debug {
                         eprintln!("[DEBUG] Return setting return_value to: Null");
                     }
                     self.current_frame.return_value = Some(Zval::new_null());
@@ -1324,7 +1314,7 @@ impl ZendVM {
     }
 
     fn get_temp(&self, idx: u32, lineno: u32) -> Result<Zval, RuntimeError> {
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] get_temp({}), temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
         }
         self.current_frame
@@ -1344,7 +1334,7 @@ impl ZendVM {
 
     fn set_temp(&mut self, idx: u32, value: Zval) {
         let idx = idx as usize;
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] set_temp({}) BEFORE, temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
         }
         if idx >= self.current_frame.temp_vars.len() {
@@ -1353,7 +1343,7 @@ impl ZendVM {
                 .resize(idx + 1, Zval::new_undef());
         }
         self.current_frame.temp_vars[idx] = value;
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] set_temp({}) AFTER, temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
         }
     }
@@ -1361,14 +1351,22 @@ impl ZendVM {
     fn add_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => Ok(Zval::new_long(l + r)),
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
+                match l.checked_add(*r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(*l as f64 + *r as f64)),
+                }
+            }
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l + r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 + r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l + *r as f64)),
             _ => {
                 let l = left.to_long();
                 let r = right.to_long();
-                Ok(Zval::new_long(l + r))
+                match l.checked_add(r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(l as f64 + r as f64)),
+                }
             }
         }
     }
@@ -1376,14 +1374,22 @@ impl ZendVM {
     fn sub_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => Ok(Zval::new_long(l - r)),
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
+                match l.checked_sub(*r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(*l as f64 - *r as f64)),
+                }
+            }
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l - r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 - r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l - *r as f64)),
             _ => {
                 let l = left.to_long();
                 let r = right.to_long();
-                Ok(Zval::new_long(l - r))
+                match l.checked_sub(r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(l as f64 - r as f64)),
+                }
             }
         }
     }
@@ -1391,14 +1397,22 @@ impl ZendVM {
     fn mul_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => Ok(Zval::new_long(l * r)),
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
+                match l.checked_mul(*r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(*l as f64 * *r as f64)),
+                }
+            }
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l * r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 * r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l * *r as f64)),
             _ => {
                 let l = left.to_long();
                 let r = right.to_long();
-                Ok(Zval::new_long(l * r))
+                match l.checked_mul(r) {
+                    Some(result) => Ok(Zval::new_long(result)),
+                    None => Ok(Zval::new_double(l as f64 * r as f64)),
+                }
             }
         }
     }
@@ -1409,33 +1423,104 @@ impl ZendVM {
             return Err(RuntimeError::new("Division by zero".to_string(), lineno));
         }
         let l = left.to_double();
-        Ok(Zval::new_double(l / r))
+        let result = l / r;
+        // Return int when the division is exact and both operands are integers
+        if result == result.floor() && result.is_finite() {
+            if let (ZvalValue::Long(_), ZvalValue::Long(_)) = (&left.value, &right.value) {
+                return Ok(Zval::new_long(result as i64));
+            }
+        }
+        Ok(Zval::new_double(result))
     }
 
     fn compare_values(&self, left: &Zval, right: &Zval, opcode: Opcode, lineno: u32) -> Result<Zval, RuntimeError> {
+        use crate::zend::types::ZvalValue;
+
+        // Helper: compare two Zvals loosely (PHP == semantics)
+        let loose_eq = |l: &Zval, r: &Zval| -> bool {
+            match (&l.value, &r.value) {
+                (ZvalValue::Long(a), ZvalValue::Long(b)) => a == b,
+                (ZvalValue::Double(a), ZvalValue::Double(b)) => a == b,
+                (ZvalValue::Long(a), ZvalValue::Double(b)) => (*a as f64) == *b,
+                (ZvalValue::Double(a), ZvalValue::Long(b)) => *a == (*b as f64),
+                (ZvalValue::String(a), ZvalValue::String(b)) => a.borrow().val == b.borrow().val,
+                (ZvalValue::String(a), ZvalValue::Long(b)) => {
+                    a.borrow().val.parse::<i64>().map_or(false, |v| v == *b)
+                }
+                (ZvalValue::Long(a), ZvalValue::String(b)) => {
+                    b.borrow().val.parse::<i64>().map_or(false, |v| *a == v)
+                }
+                (ZvalValue::String(a), ZvalValue::Double(b)) => {
+                    a.borrow().val.parse::<f64>().map_or(false, |v| v == *b)
+                }
+                (ZvalValue::Double(a), ZvalValue::String(b)) => {
+                    b.borrow().val.parse::<f64>().map_or(false, |v| *a == v)
+                }
+                (ZvalValue::Bool(a), ZvalValue::Bool(b)) => a == b,
+                (ZvalValue::Null, ZvalValue::Null) => true,
+                (ZvalValue::Null, ZvalValue::Bool(b)) => !b,
+                (ZvalValue::Bool(a), ZvalValue::Null) => !a,
+                (ZvalValue::Null, ZvalValue::String(s)) => s.borrow().val.is_empty(),
+                (ZvalValue::String(s), ZvalValue::Null) => s.borrow().val.is_empty(),
+                (ZvalValue::Null, ZvalValue::Long(n)) => *n == 0,
+                (ZvalValue::Long(n), ZvalValue::Null) => *n == 0,
+                _ => l.to_string() == r.to_string(),
+            }
+        };
+
+        // Helper: compare two Zvals strictly (PHP === semantics)
+        let strict_eq = |l: &Zval, r: &Zval| -> bool {
+            match (&l.value, &r.value) {
+                (ZvalValue::Long(a), ZvalValue::Long(b)) => a == b,
+                (ZvalValue::Double(a), ZvalValue::Double(b)) => a == b,
+                (ZvalValue::String(a), ZvalValue::String(b)) => a.borrow().val == b.borrow().val,
+                (ZvalValue::Bool(a), ZvalValue::Bool(b)) => a == b,
+                (ZvalValue::Null, ZvalValue::Null) => true,
+                _ => false, // different types => not identical
+            }
+        };
+
+        // Helper: ordering comparison (for < > <= >=)
+        let compare_order = |l: &Zval, r: &Zval| -> std::cmp::Ordering {
+            match (&l.value, &r.value) {
+                (ZvalValue::Long(a), ZvalValue::Long(b)) => a.cmp(b),
+                (ZvalValue::Double(a), ZvalValue::Double(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
+                (ZvalValue::Long(a), ZvalValue::Double(b)) => (*a as f64).partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
+                (ZvalValue::Double(a), ZvalValue::Long(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(std::cmp::Ordering::Equal),
+                (ZvalValue::String(a), ZvalValue::String(b)) => {
+                    let a_val = a.borrow().val.clone();
+                    let b_val = b.borrow().val.clone();
+                    // If both parse as numbers, compare numerically
+                    if let (Ok(a_n), Ok(b_n)) = (a_val.parse::<f64>(), b_val.parse::<f64>()) {
+                        a_n.partial_cmp(&b_n).unwrap_or(std::cmp::Ordering::Equal)
+                    } else {
+                        a_val.cmp(&b_val)
+                    }
+                }
+                _ => {
+                    let l_f = l.to_double();
+                    let r_f = r.to_double();
+                    l_f.partial_cmp(&r_f).unwrap_or(std::cmp::Ordering::Equal)
+                }
+            }
+        };
+
         let result = match opcode {
-            Opcode::IsEqual => left.to_long() == right.to_long(),
-            Opcode::IsNotEqual => left.to_long() != right.to_long(),
-            Opcode::IsIdentical => {
-                // Simplified === implementation
-                std::mem::discriminant(&left.type_info) == std::mem::discriminant(&right.type_info)
-                    && left.to_long() == right.to_long()
-            }
-            Opcode::IsNotIdentical => {
-                std::mem::discriminant(&left.type_info) != std::mem::discriminant(&right.type_info)
-                    || left.to_long() != right.to_long()
-            }
-            Opcode::IsLess => left.to_long() < right.to_long(),
-            Opcode::IsGreater => left.to_long() > right.to_long(),
-            Opcode::IsLessOrEqual => left.to_long() <= right.to_long(),
-            Opcode::IsGreaterOrEqual => left.to_long() >= right.to_long(),
+            Opcode::IsEqual => loose_eq(left, right),
+            Opcode::IsNotEqual => !loose_eq(left, right),
+            Opcode::IsIdentical => strict_eq(left, right),
+            Opcode::IsNotIdentical => !strict_eq(left, right),
+            Opcode::IsLess => compare_order(left, right) == std::cmp::Ordering::Less,
+            Opcode::IsGreater => compare_order(left, right) == std::cmp::Ordering::Greater,
+            Opcode::IsLessOrEqual => compare_order(left, right) != std::cmp::Ordering::Greater,
+            Opcode::IsGreaterOrEqual => compare_order(left, right) != std::cmp::Ordering::Less,
             _ => return Err(RuntimeError::new(format!("Unimplemented opcode: {:?}", opcode), lineno)),
         };
         Ok(Zval::new_bool(result))
     }
 
     fn call_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] call_function({}) START", name);
         }
 
@@ -1489,13 +1574,13 @@ impl ZendVM {
         // Execute function
         self.run()?;
 
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] call_function({}) after run(), restoring frame", name);
         }
 
         // Get return value (before restoring frame)
         let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] call_function({}) return_value from function frame: {:?}", name, return_value);
         }
 
@@ -1514,7 +1599,7 @@ impl ZendVM {
             return Ok(Zval::new_null());
         }
 
-        if std::env::var("RPHP_DEBUG").is_ok() {
+        if self.debug {
             eprintln!("[DEBUG] call_function({}) END, returning {:?}", name, return_value);
         }
         Ok(return_value)
@@ -2051,14 +2136,7 @@ impl ZendVM {
                 // Collect all values first to avoid borrow issues
                 let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
                     let arr_ref = array.borrow();
-                    let mut vals = Vec::new();
-                    for i in 0..arr_ref.len() {
-                        let key = crate::zend::types::ArrayKey::Long(i as i64);
-                        if let Some(val) = arr_ref.get(&key) {
-                            vals.push((key, val.clone()));
-                        }
-                    }
-                    vals
+                    arr_ref.elements.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
                 };
 
                 // Now call the function for each value
@@ -2071,12 +2149,7 @@ impl ZendVM {
                     result.insert(key, mapped_val);
                 }
 
-                Ok(Some(Zval {
-                    value: ZvalValue::Array(std::rc::Rc::new(std::cell::RefCell::new(result))),
-                    type_info: crate::zend::types::ZvalType::Array,
-                    refcount: 1,
-                    is_ref: false,
-                }))
+                Ok(Some(Zval::new_array_from(result)))
             }
 
             "array_filter" => {
@@ -2100,12 +2173,9 @@ impl ZendVM {
                 if args.len() == 1 {
                     // No callback, filter by truthiness
                     let arr_ref = array.borrow();
-                    for i in 0..arr_ref.len() {
-                        let key = crate::zend::types::ArrayKey::Long(i as i64);
-                        if let Some(val) = arr_ref.get(&key) {
-                            if val.to_bool() {
-                                result.insert(key, val.clone());
-                            }
+                    for (key, val) in &arr_ref.elements {
+                        if val.to_bool() {
+                            result.insert(key.clone(), val.clone());
                         }
                     }
                 } else {
@@ -2134,14 +2204,7 @@ impl ZendVM {
                     // Collect all values first to avoid borrow issues
                     let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
                         let arr_ref = array.borrow();
-                        let mut vals = Vec::new();
-                        for i in 0..arr_ref.len() {
-                            let key = crate::zend::types::ArrayKey::Long(i as i64);
-                            if let Some(val) = arr_ref.get(&key) {
-                                vals.push((key, val.clone()));
-                            }
-                        }
-                        vals
+                        arr_ref.elements.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
                     };
 
                     for (key, val) in values {
@@ -2156,12 +2219,7 @@ impl ZendVM {
                     }
                 }
 
-                Ok(Some(Zval {
-                    value: ZvalValue::Array(std::rc::Rc::new(std::cell::RefCell::new(result))),
-                    type_info: crate::zend::types::ZvalType::Array,
-                    refcount: 1,
-                    is_ref: false,
-                }))
+                Ok(Some(Zval::new_array_from(result)))
             }
 
             "array_reduce" => {
@@ -2210,14 +2268,7 @@ impl ZendVM {
                 // Collect all values first to avoid borrow issues
                 let values: Vec<Zval> = {
                     let arr_ref = array.borrow();
-                    let mut vals = Vec::new();
-                    for i in 0..arr_ref.len() {
-                        let key = crate::zend::types::ArrayKey::Long(i as i64);
-                        if let Some(val) = arr_ref.get(&key) {
-                            vals.push(val.clone());
-                        }
-                    }
-                    vals
+                    arr_ref.elements.iter().map(|(_, v)| v.clone()).collect()
                 };
 
                 for val in values {
@@ -2261,75 +2312,6 @@ impl ZendVM {
                     self.set_response_code(code);
                     Ok(Some(Zval::new_long(code as i64)))
                 }
-            }
-
-            // sort($arr) - Sort array in place by values (ascending)
-            "sort" => {
-                if args.is_empty() {
-                    return Err(RuntimeError::new("sort() expects at least 1 parameter".to_string(), lineno));
-                }
-                if let ZvalValue::Array(arr) = &args[0].value {
-                    let mut arr_ref = arr.borrow_mut();
-                    arr_ref.elements.sort_by(|a, b| {
-                        let a_str = a.1.to_string();
-                        let b_str = b.1.to_string();
-                        // Try numeric comparison first
-                        match (a.1.value.clone(), b.1.value.clone()) {
-                            (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => a_n.cmp(&b_n),
-                            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => a_f.partial_cmp(&b_f).unwrap_or(std::cmp::Ordering::Equal),
-                            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => (a_n as f64).partial_cmp(&b_f).unwrap_or(std::cmp::Ordering::Equal),
-                            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => a_f.partial_cmp(&(b_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
-                            _ => a_str.cmp(&b_str),
-                        }
-                    });
-                    // Reindex with 0..n
-                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
-                        elem.0 = ArrayKey::Long(i as i64);
-                    }
-                    arr_ref.next_index = arr_ref.elements.len();
-                    return Ok(Some(Zval::new_bool(true)));
-                }
-                Err(RuntimeError::new("sort() expects parameter 1 to be array".to_string(), lineno))
-            }
-
-            // rsort($arr) - Sort array in place by values (descending)
-            "rsort" => {
-                if args.is_empty() {
-                    return Err(RuntimeError::new("rsort() expects at least 1 parameter".to_string(), lineno));
-                }
-                if let ZvalValue::Array(arr) = &args[0].value {
-                    let mut arr_ref = arr.borrow_mut();
-                    arr_ref.elements.sort_by(|a, b| {
-                        match (a.1.value.clone(), b.1.value.clone()) {
-                            (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => b_n.cmp(&a_n),
-                            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => b_f.partial_cmp(&a_f).unwrap_or(std::cmp::Ordering::Equal),
-                            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => b_f.partial_cmp(&(a_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
-                            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => (b_n as f64).partial_cmp(&a_f).unwrap_or(std::cmp::Ordering::Equal),
-                            _ => b.1.to_string().cmp(&a.1.to_string()),
-                        }
-                    });
-                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
-                        elem.0 = ArrayKey::Long(i as i64);
-                    }
-                    arr_ref.next_index = arr_ref.elements.len();
-                    return Ok(Some(Zval::new_bool(true)));
-                }
-                Err(RuntimeError::new("rsort() expects parameter 1 to be array".to_string(), lineno))
-            }
-
-            // ksort($arr) - Sort array by keys
-            "ksort" => {
-                if args.is_empty() {
-                    return Err(RuntimeError::new("ksort() expects at least 1 parameter".to_string(), lineno));
-                }
-                if let ZvalValue::Array(arr) = &args[0].value {
-                    let mut arr_ref = arr.borrow_mut();
-                    arr_ref.elements.sort_by(|a, b| {
-                        a.0.to_string().cmp(&b.0.to_string())
-                    });
-                    return Ok(Some(Zval::new_bool(true)));
-                }
-                Err(RuntimeError::new("ksort() expects parameter 1 to be array".to_string(), lineno))
             }
 
             // usort($arr, $callback) - Sort array with user comparison function
@@ -2380,67 +2362,6 @@ impl ZendVM {
                     return Ok(Some(Zval::new_bool(true)));
                 }
                 Err(RuntimeError::new("usort() expects parameter 1 to be array".to_string(), lineno))
-            }
-
-            // array_splice(&$arr, $offset, $length?, $replacement?) - Remove/replace part of array
-            "array_splice" => {
-                if args.len() < 2 || args.len() > 4 {
-                    return Err(RuntimeError::new("array_splice() expects 2-4 parameters".to_string(), lineno));
-                }
-                if let ZvalValue::Array(arr) = &args[0].value {
-                    let mut arr_ref = arr.borrow_mut();
-                    let len = arr_ref.elements.len() as i64;
-                    let mut offset = args[1].to_long();
-                    if offset < 0 {
-                        offset = (len + offset).max(0);
-                    }
-                    let offset = offset.min(len) as usize;
-
-                    let remove_len = if args.len() >= 3 {
-                        let l = args[2].to_long();
-                        if l < 0 {
-                            ((len - offset as i64) + l).max(0) as usize
-                        } else {
-                            l as usize
-                        }
-                    } else {
-                        arr_ref.elements.len().saturating_sub(offset)
-                    };
-
-                    // Collect removed elements for return
-                    let end = (offset + remove_len).min(arr_ref.elements.len());
-                    let removed: Vec<(ArrayKey, Zval)> = arr_ref.elements.drain(offset..end).collect();
-
-                    // Insert replacement elements
-                    if args.len() == 4 {
-                        if let ZvalValue::Array(repl) = &args[3].value {
-                            let repl_ref = repl.borrow();
-                            let repl_elements: Vec<Zval> = repl_ref.elements.iter().map(|(_, v)| v.clone()).collect();
-                            for (i, val) in repl_elements.into_iter().enumerate() {
-                                arr_ref.elements.insert(offset + i, (ArrayKey::Long(0), val));
-                            }
-                        }
-                    }
-
-                    // Reindex
-                    for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
-                        elem.0 = ArrayKey::Long(i as i64);
-                    }
-                    arr_ref.next_index = arr_ref.elements.len();
-
-                    // Build return value (removed elements)
-                    let mut result = ZendArray::new();
-                    for (_, val) in removed {
-                        result.push(val);
-                    }
-                    return Ok(Some(Zval {
-                        value: ZvalValue::Array(Rc::new(RefCell::new(result))),
-                        type_info: crate::zend::types::ZvalType::Array,
-                        refcount: 1,
-                        is_ref: false,
-                    }));
-                }
-                Err(RuntimeError::new("array_splice() expects parameter 1 to be array".to_string(), lineno))
             }
 
             _ => Ok(None) // Not a builtin function

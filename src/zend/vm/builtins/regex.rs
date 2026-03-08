@@ -1,7 +1,5 @@
 use crate::error::RuntimeError;
 use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
-use std::rc::Rc;
-use std::cell::RefCell;
 
 /// Parse a PHP-style regex pattern like "/pattern/flags" into (pattern, flags)
 fn parse_php_regex(pattern: &str) -> Result<(String, String), String> {
@@ -46,7 +44,7 @@ fn build_regex(body: &str, flags: &str) -> Result<regex::Regex, String> {
                 's' => regex_str.push('s'),  // dotall
                 'm' => regex_str.push('m'),  // multiline
                 'x' => regex_str.push('x'),  // extended
-                'U' => {} // ungreedy - handled separately
+                'U' => {} // ungreedy - not supported by Rust regex crate, ignored
                 _ => {} // ignore unknown flags
             }
         }
@@ -58,18 +56,10 @@ fn build_regex(body: &str, flags: &str) -> Result<regex::Regex, String> {
     regex::Regex::new(&regex_str).map_err(|e| format!("Regex error: {}", e))
 }
 
-fn make_array(arr: ZendArray) -> Zval {
-    Zval {
-        value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
-        type_info: crate::zend::types::ZvalType::Array,
-        refcount: 1,
-        is_ref: false,
-    }
-}
-
 /// preg_match($pattern, $subject, &$matches?) - Perform a regular expression match
 /// Returns 1 if matched, 0 if not
-/// Note: $matches is returned as the third element of the result array for simplicity
+/// When 3rd arg present, populates matches array via the Rc<RefCell<>> sharing,
+/// and still returns int 1/0.
 pub fn builtin_preg_match(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() < 2 || args.len() > 3 {
         return Err(RuntimeError { message: "preg_match() expects 2-3 arguments".to_string(), line: lineno, file: None });
@@ -87,30 +77,33 @@ pub fn builtin_preg_match(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
 
     match re.captures(&subject) {
         Some(caps) => {
-            // If caller wants matches (3rd arg is present), we build the matches array
-            // Since we can't do references, we return the matches array as the result
-            // when 3 args are given
             if args.len() == 3 {
-                let mut matches = ZendArray::new();
-                for i in 0..caps.len() {
-                    if let Some(m) = caps.get(i) {
-                        matches.insert(ArrayKey::Long(i as i64), Zval::new_string(m.as_str().to_string()));
-                    } else {
-                        matches.insert(ArrayKey::Long(i as i64), Zval::new_string(String::new()));
+                // Populate the matches array in-place via Rc sharing
+                if let ZvalValue::Array(arr) = &args[2].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.clear();
+                    arr_ref.next_index = 0;
+                    for i in 0..caps.len() {
+                        if let Some(m) = caps.get(i) {
+                            arr_ref.push(Zval::new_string(m.as_str().to_string()));
+                        } else {
+                            arr_ref.push(Zval::new_string(String::new()));
+                        }
                     }
                 }
-                Ok(make_array(matches))
-            } else {
-                Ok(Zval::new_long(1))
             }
+            Ok(Zval::new_long(1))
         }
         None => {
             if args.len() == 3 {
-                // Return empty array when no match
-                Ok(make_array(ZendArray::new()))
-            } else {
-                Ok(Zval::new_long(0))
+                // Clear the matches array
+                if let ZvalValue::Array(arr) = &args[2].value {
+                    let mut arr_ref = arr.borrow_mut();
+                    arr_ref.elements.clear();
+                    arr_ref.next_index = 0;
+                }
             }
+            Ok(Zval::new_long(0))
         }
     }
 }
@@ -153,9 +146,9 @@ pub fn builtin_preg_match_all(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runt
                     group_arr.push(Zval::new_string(String::new()));
                 }
             }
-            result.insert(ArrayKey::Long(g as i64), make_array(group_arr));
+            result.insert(ArrayKey::Long(g as i64), Zval::new_array_from(group_arr));
         }
-        Ok(make_array(result))
+        Ok(Zval::new_array_from(result))
     } else {
         Ok(Zval::new_long(count))
     }
@@ -227,5 +220,5 @@ pub fn builtin_preg_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
         }
     }
 
-    Ok(make_array(result))
+    Ok(Zval::new_array_from(result))
 }

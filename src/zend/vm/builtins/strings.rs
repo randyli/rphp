@@ -26,11 +26,31 @@ pub fn builtin_substr(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
         });
     }
     let s = args[0].to_string();
-    let start = args[1].to_long() as usize;
+    let char_count = s.chars().count();
+    let raw_start = args[1].to_long();
+
+    // Handle negative offset: count from end
+    let start = if raw_start < 0 {
+        let from_end = (-raw_start) as usize;
+        if from_end > char_count { 0 } else { char_count - from_end }
+    } else {
+        raw_start as usize
+    };
 
     let result = if args.len() == 3 {
-        let length = args[2].to_long() as usize;
-        s.chars().skip(start).take(length).collect()
+        let raw_length = args[2].to_long();
+        if raw_length < 0 {
+            // Negative length: omit that many chars from the end
+            let end_omit = (-raw_length) as usize;
+            if start + end_omit >= char_count {
+                String::new()
+            } else {
+                let end = char_count - end_omit;
+                s.chars().skip(start).take(end.saturating_sub(start)).collect()
+            }
+        } else {
+            s.chars().skip(start).take(raw_length as usize).collect()
+        }
     } else {
         s.chars().skip(start).collect()
     };
@@ -139,12 +159,19 @@ pub fn builtin_strpos(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
         0
     };
 
-    if offset > haystack.len() {
+    // Use char-based offset to avoid UTF-8 boundary panics
+    let byte_offset: usize = haystack.char_indices().nth(offset).map_or(haystack.len(), |(i, _)| i);
+
+    if byte_offset > haystack.len() {
         return Ok(Zval::new_bool(false));
     }
 
-    match haystack[offset..].find(&needle) {
-        Some(pos) => Ok(Zval::new_long((pos + offset) as i64)),
+    match haystack[byte_offset..].find(&needle) {
+        Some(byte_pos) => {
+            // Convert byte position back to char position
+            let char_pos = haystack[..byte_offset + byte_pos].chars().count();
+            Ok(Zval::new_long(char_pos as i64))
+        }
         None => Ok(Zval::new_bool(false)),
     }
 }
@@ -286,61 +313,156 @@ pub fn builtin_sprintf(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
     let mut chars = format.chars().peekable();
 
     while let Some(c) = chars.next() {
-        if c == '%' {
+        if c != '%' {
+            result.push(c);
+            continue;
+        }
+
+        // Literal %%
+        if chars.peek() == Some(&'%') {
+            chars.next();
+            result.push('%');
+            continue;
+        }
+
+        // Parse format specifier: %[flags][width][.precision]type
+        // Flags
+        let mut left_align = false;
+        let mut zero_pad = false;
+        let mut plus_sign = false;
+        let mut space_sign = false;
+        let pad_char;
+        loop {
             match chars.peek() {
-                Some('%') => {
+                Some('-') => { left_align = true; chars.next(); }
+                Some('+') => { plus_sign = true; chars.next(); }
+                Some(' ') => { space_sign = true; chars.next(); }
+                Some('0') => { zero_pad = true; chars.next(); }
+                _ => break,
+            }
+        }
+        pad_char = if zero_pad && !left_align { '0' } else { ' ' };
+
+        // Width
+        let mut width: usize = 0;
+        while let Some(&ch) = chars.peek() {
+            if ch.is_ascii_digit() {
+                width = width * 10 + (ch as usize - '0' as usize);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+
+        // Precision
+        let mut precision: Option<usize> = None;
+        if chars.peek() == Some(&'.') {
+            chars.next();
+            let mut prec: usize = 0;
+            while let Some(&ch) = chars.peek() {
+                if ch.is_ascii_digit() {
+                    prec = prec * 10 + (ch as usize - '0' as usize);
                     chars.next();
-                    result.push('%');
-                }
-                Some('s') => {
-                    chars.next();
-                    if arg_idx < args.len() {
-                        result.push_str(&args[arg_idx].to_string());
-                        arg_idx += 1;
-                    }
-                }
-                Some('d') => {
-                    chars.next();
-                    if arg_idx < args.len() {
-                        result.push_str(&args[arg_idx].to_long().to_string());
-                        arg_idx += 1;
-                    }
-                }
-                Some('f') => {
-                    chars.next();
-                    if arg_idx < args.len() {
-                        result.push_str(&format!("{}", args[arg_idx].to_double()));
-                        arg_idx += 1;
-                    }
-                }
-                Some('0') => {
-                    // Handle %0Nd format (zero-padded integers)
-                    chars.next();
-                    let mut width_str = String::new();
-                    while let Some(&ch) = chars.peek() {
-                        if ch.is_ascii_digit() {
-                            width_str.push(ch);
-                            chars.next();
-                        } else {
-                            break;
-                        }
-                    }
-                    let width: usize = width_str.parse().unwrap_or(0);
-                    if let Some(&fmt_char) = chars.peek() {
-                        chars.next();
-                        if fmt_char == 'd' && arg_idx < args.len() {
-                            let val = args[arg_idx].to_long();
-                            result.push_str(&format!("{:0>width$}", val, width = width));
-                            arg_idx += 1;
-                        }
-                    }
-                }
-                _ => {
-                    result.push('%');
+                } else {
+                    break;
                 }
             }
+            precision = Some(prec);
+        }
+
+        // Type specifier
+        let type_char = match chars.next() {
+            Some(ch) => ch,
+            None => { result.push('%'); break; }
+        };
+
+        if arg_idx >= args.len() {
+            // Not enough arguments, output the format specifier as-is
+            result.push('%');
+            result.push(type_char);
+            continue;
+        }
+
+        let formatted = match type_char {
+            's' => {
+                let s = args[arg_idx].to_string();
+                arg_idx += 1;
+                let s = if let Some(prec) = precision {
+                    s.chars().take(prec).collect::<String>()
+                } else {
+                    s
+                };
+                s
+            }
+            'd' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                let prefix = if val >= 0 && plus_sign { "+".to_string() }
+                    else if val >= 0 && space_sign { " ".to_string() }
+                    else { String::new() };
+                format!("{}{}", prefix, val)
+            }
+            'f' => {
+                let val = args[arg_idx].to_double();
+                arg_idx += 1;
+                let prec = precision.unwrap_or(6);
+                let prefix = if val >= 0.0 && plus_sign { "+".to_string() }
+                    else if val >= 0.0 && space_sign { " ".to_string() }
+                    else { String::new() };
+                format!("{}{:.prec$}", prefix, val, prec = prec)
+            }
+            'x' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                format!("{:x}", val)
+            }
+            'X' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                format!("{:X}", val)
+            }
+            'o' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                format!("{:o}", val)
+            }
+            'b' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                format!("{:b}", val)
+            }
+            'c' => {
+                let val = args[arg_idx].to_long();
+                arg_idx += 1;
+                let ch = (val & 0xFF) as u8 as char;
+                ch.to_string()
+            }
+            'e' => {
+                let val = args[arg_idx].to_double();
+                arg_idx += 1;
+                let prec = precision.unwrap_or(6);
+                format!("{:.prec$e}", val, prec = prec)
+            }
+            _ => {
+                // Unknown specifier, output as-is
+                result.push('%');
+                result.push(type_char);
+                continue;
+            }
+        };
+
+        // Apply width and alignment
+        if width > 0 && formatted.len() < width {
+            let pad_needed = width - formatted.len();
+            if left_align {
+                result.push_str(&formatted);
+                for _ in 0..pad_needed { result.push(' '); }
+            } else {
+                for _ in 0..pad_needed { result.push(pad_char); }
+                result.push_str(&formatted);
+            }
         } else {
-            result.push(c);
+            result.push_str(&formatted);
         }
     }
 
@@ -362,14 +484,7 @@ pub fn builtin_implode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
     match &args[1].value {
         ZvalValue::Array(arr) => {
             let arr_ref = arr.borrow();
-            let mut parts = Vec::new();
-
-            for i in 0..arr_ref.len() {
-                let key = ArrayKey::Long(i as i64);
-                if let Some(val) = arr_ref.get(&key) {
-                    parts.push(val.to_string());
-                }
-            }
+            let parts: Vec<String> = arr_ref.elements.iter().map(|(_, val)| val.to_string()).collect();
             Ok(Zval::new_string(parts.join(&glue)))
         }
         _ => Err(RuntimeError {

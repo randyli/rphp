@@ -1,16 +1,5 @@
 use crate::error::RuntimeError;
 use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
-use std::rc::Rc;
-use std::cell::RefCell;
-
-fn make_array(arr: ZendArray) -> Zval {
-    Zval {
-        value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
-        type_info: crate::zend::types::ZvalType::Array,
-        refcount: 1,
-        is_ref: false,
-    }
-}
 
 /// Helper: format a Zval for var_dump output
 fn var_dump_format(val: &Zval, indent: usize) -> String {
@@ -217,17 +206,6 @@ pub fn builtin_boolval(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
     Ok(Zval::new_bool(args[0].to_bool()))
 }
 
-/// array_walk($array, $callback) - Apply a user function to every member of an array
-/// Note: Handled here as pure since we return the modified array (no ref support)
-pub fn builtin_array_walk_pure(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
-    if args.len() != 2 {
-        return Err(RuntimeError { message: "array_walk() expects exactly 2 arguments".to_string(), line: lineno, file: None });
-    }
-    // This is a placeholder - array_walk needs callback support
-    // Will be handled in vm.rs special section
-    Ok(Zval::new_bool(true))
-}
-
 /// var_export($value, $return?) - Output or return a parsable string representation
 pub fn builtin_var_export(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 2 {
@@ -370,7 +348,7 @@ pub fn builtin_str_getcsv(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
     }
     result.push(Zval::new_string(current));
 
-    Ok(make_array(result))
+    Ok(Zval::new_array_from(result))
 }
 
 /// array_count_values($array) - Count all the values of an array
@@ -392,7 +370,7 @@ pub fn builtin_array_count_values(args: Vec<Zval>, lineno: u32) -> Result<Zval, 
                     counts.insert(key, Zval::new_long(1));
                 }
             }
-            Ok(make_array(counts))
+            Ok(Zval::new_array_from(counts))
         }
         _ => Err(RuntimeError { message: "array_count_values() expects parameter 1 to be array".to_string(), line: lineno, file: None }),
     }
@@ -401,8 +379,9 @@ pub fn builtin_array_count_values(args: Vec<Zval>, lineno: u32) -> Result<Zval, 
 /// compact($varnames...) - Create array from variables and their values
 /// Note: This can't truly work in builtins since we don't have access to the symbol table.
 /// It's handled as a placeholder - real implementation needs VM-level support.
+#[allow(dead_code)]
 pub fn builtin_compact_placeholder(_args: Vec<Zval>, _lineno: u32) -> Result<Zval, RuntimeError> {
     // compact() needs VM-level support to access variables by name
     // Return empty array as placeholder
-    Ok(make_array(ZendArray::new()))
+    Ok(Zval::new_array_from(ZendArray::new()))
 }

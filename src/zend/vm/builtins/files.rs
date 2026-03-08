@@ -1,17 +1,6 @@
 use crate::error::RuntimeError;
-use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
-use std::rc::Rc;
-use std::cell::RefCell;
+use crate::zend::types::{Zval, ArrayKey, ZendArray};
 use std::path::Path;
-
-fn make_array(arr: ZendArray) -> Zval {
-    Zval {
-        value: ZvalValue::Array(Rc::new(RefCell::new(arr))),
-        type_info: crate::zend::types::ZvalType::Array,
-        refcount: 1,
-        is_ref: false,
-    }
-}
 
 /// file_get_contents($filename) - Read entire file into a string
 pub fn builtin_file_get_contents(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
@@ -207,7 +196,7 @@ pub fn builtin_pathinfo(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErr
     result.insert(ArrayKey::String("basename".to_string()), Zval::new_string(base));
     result.insert(ArrayKey::String("extension".to_string()), Zval::new_string(ext));
     result.insert(ArrayKey::String("filename".to_string()), Zval::new_string(filename));
-    Ok(make_array(result))
+    Ok(Zval::new_array_from(result))
 }
 
 /// glob($pattern) - Find pathnames matching a pattern
@@ -255,7 +244,7 @@ pub fn builtin_glob(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
         }
     }
 
-    Ok(make_array(result))
+    Ok(Zval::new_array_from(result))
 }
 
 /// file($filename) - Read entire file into an array (one element per line)
@@ -271,7 +260,7 @@ pub fn builtin_file(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
                 result.push(Zval::new_string(format!("{}\n", line)));
             }
             // If file doesn't end with newline, remove trailing \n from last element
-            Ok(make_array(result))
+            Ok(Zval::new_array_from(result))
         }
         Err(_) => Ok(Zval::new_bool(false)),
     }

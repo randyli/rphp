@@ -55,6 +55,10 @@ pub fn call_builtin(
         "range" => Ok(Some(builtin_range(args, lineno)?)),
         "array_diff" => Ok(Some(builtin_array_diff(args, lineno)?)),
         "array_intersect" => Ok(Some(builtin_array_intersect(args, lineno)?)),
+        "sort" => Ok(Some(builtin_sort(args, lineno)?)),
+        "rsort" => Ok(Some(builtin_rsort(args, lineno)?)),
+        "ksort" => Ok(Some(builtin_ksort(args, lineno)?)),
+        "array_splice" => Ok(Some(builtin_array_splice(args, lineno)?)),
 
         // String functions
         "strlen" => Ok(Some(builtin_strlen(args, lineno)?)),

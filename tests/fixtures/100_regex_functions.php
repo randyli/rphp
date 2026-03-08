@@ -13,12 +13,14 @@ echo "|";
 echo preg_match("/HELLO/i", "hello world");
 echo "|";
 
-// preg_match with captures (returns array when 3rd arg given)
-$m = preg_match("/(\d+)-(\d+)/", "date 2024-03", 1);
-echo count($m);
-echo $m[0];
-echo $m[1];
-echo $m[2];
+// preg_match with captures (returns 1/0, populates array in-place)
+$matches = [];
+$result = preg_match("/(\d+)-(\d+)/", "date 2024-03", $matches);
+echo $result;
+echo count($matches);
+echo $matches[0];
+echo $matches[1];
+echo $matches[2];
 echo "|";
 
 // preg_match_all - count matches

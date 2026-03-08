@@ -69,8 +69,14 @@ pub fn builtin_pow(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
         let result = (base as f64).powi(exponent as i32);
         Ok(Zval::new_double(result))
     } else {
-        let result = base.pow(exponent as u32);
-        Ok(Zval::new_long(result))
+        // Use checked_pow to avoid overflow panic; promote to float on overflow
+        match base.checked_pow(exponent as u32) {
+            Some(result) => Ok(Zval::new_long(result)),
+            None => {
+                let result = (base as f64).powi(exponent as i32);
+                Ok(Zval::new_double(result))
+            }
+        }
     }
 }
 
@@ -102,6 +108,30 @@ pub fn builtin_intval(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
     Ok(Zval::new_long(args[0].to_long()))
 }
 
+// Persistent PRNG state (xorshift64) — thread-local so no mutex needed.
+thread_local! {
+    static PRNG_STATE: std::cell::Cell<u64> = {
+        let seed = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos() as u64;
+        // Ensure non-zero seed (xorshift requires it)
+        std::cell::Cell::new(if seed == 0 { 1 } else { seed })
+    };
+}
+
+/// Advance the xorshift64 PRNG and return the next value.
+fn prng_next() -> u64 {
+    PRNG_STATE.with(|state| {
+        let mut x = state.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        state.set(x);
+        x
+    })
+}
+
 /// rand() - Generate a random integer
 pub fn builtin_rand(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() > 2 {
@@ -112,16 +142,7 @@ pub fn builtin_rand(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
         });
     }
 
-    // Simple pseudo-random using time-based seed
-    let seed = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    // xorshift-style mixing
-    let mut x = seed as u64;
-    x ^= x << 13;
-    x ^= x >> 7;
-    x ^= x << 17;
+    let x = prng_next();
 
     if args.len() == 2 {
         let min = args[0].to_long();
