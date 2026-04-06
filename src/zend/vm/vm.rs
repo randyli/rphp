@@ -7,8 +7,11 @@ use crate::zend::compiler::{
     FOREACH_INDEX_PREFIX,
 };
 use crate::zend::types::zval::ClosureValue;
-use crate::zend::types::{ArrayKey, Zval, ZvalValue};
+use crate::zend::types::{ArrayKey, Zval, ZvalValue, ZendObject};
+use crate::zend::ast::Visibility;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// Include type constants matching compiler encoding in IncludeOrEval opcode.
@@ -331,6 +334,7 @@ impl ZendVM {
                     exception_table: Vec::new(),
                 },
             ],
+            enum_cases: Vec::new(),
         };
 
         self.classes
@@ -1115,6 +1119,62 @@ impl ZendVM {
                     )?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
+                    }
+                }
+            }
+
+            Opcode::FetchClassConst => {
+                // Fetch class constant or enum case: ClassName::CONST or EnumName::Case
+                if let (Some(Operand::Const(class_idx)), Some(Operand::Const(const_idx)), Some(result_idx)) =
+                    (&inst.operand1, &inst.operand2, inst.result)
+                {
+                    let class_name_val = &self.current_frame.constants[*class_idx];
+                    let class_name = match &class_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                    };
+                    let const_name_val = &self.current_frame.constants[*const_idx];
+                    let const_name = match &const_name_val.value {
+                        ZvalValue::String(s) => s.borrow().val.clone(),
+                        _ => return Err(RuntimeError::new("Expected string for constant name".to_string(), inst.lineno)),
+                    };
+
+                    // Check if it's an enum class and the const_name is a case
+                    if let Some(class_entry) = self.classes.get(&class_name) {
+                        // For now, treat enum cases specially - check if class looks like an enum (has __construct as private)
+                        let is_enum = class_entry.methods.iter().any(|m| m.name == "__construct" && m.visibility == Visibility::Private);
+                        if is_enum {
+                            // Look up case value from enum_cases
+                            let case_value = class_entry.enum_cases.iter()
+                                .find(|(name, _)| name == &const_name)
+                                .map(|(_, v)| v.clone())
+                                .unwrap_or_else(|| Zval::new_null());
+
+                            // Create an enum case instance
+                            let obj_rc = Rc::new(RefCell::new(ZendObject::new(class_name.clone())));
+                            let mut obj_ref = obj_rc.borrow_mut();
+                            // Store case name as a property for identification
+                            obj_ref.properties.insert("name".to_string(), Zval::new_string(const_name.clone()));
+                            // Store case value for backed enums
+                            if let ZvalValue::Null = &case_value.value {
+                                // pure enum case, no value to store
+                            } else {
+                                obj_ref.properties.insert("value".to_string(), case_value);
+                            }
+                            drop(obj_ref);
+                            let obj_val = ZvalValue::Object(obj_rc);
+                            let mut result_zval = Zval::new_null();
+                            result_zval.value = obj_val;
+                            self.set_temp(result_idx, result_zval);
+                        } else {
+                            // Regular class constant - not yet implemented
+                            self.set_temp(result_idx, Zval::new_null());
+                        }
+                    } else {
+                        return Err(RuntimeError::new(
+                            format!("Class '{}' not found", class_name),
+                            inst.lineno,
+                        ));
                     }
                 }
             }

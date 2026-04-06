@@ -281,6 +281,13 @@ impl Compiler {
             } => {
                 self.compile_trait(name, properties, methods)?;
             }
+            StatementKind::Enum {
+                name,
+                backing_type,
+                cases,
+            } => {
+                self.compile_enum(name, backing_type.as_ref(), cases)?;
+            }
             StatementKind::NamespaceDecl { name } => {
                 self.current_namespace = Some(name.clone());
             }
@@ -871,6 +878,7 @@ impl Compiler {
             is_trait: false,
             properties: compiled_properties,
             methods: compiled_methods,
+            enum_cases: Vec::new(),
         };
 
         self.classes.push(class_entry);
@@ -895,6 +903,7 @@ impl Compiler {
             is_trait: false,
             properties: Vec::new(),
             methods: Vec::new(), // Interface methods have no implementation
+            enum_cases: Vec::new(),
         };
 
         self.classes.push(class_entry);
@@ -920,6 +929,131 @@ impl Compiler {
             is_trait: true,
             properties: compiled_properties,
             methods: compiled_methods,
+            enum_cases: Vec::new(),
+        };
+
+        self.classes.push(class_entry);
+        Ok(())
+    }
+
+    fn compile_enum(
+        &mut self,
+        name: &str,
+        _backing_type: Option<&crate::zend::ast::BackedType>,
+        cases: &[crate::zend::ast::EnumCase],
+    ) -> Result<(), CompileError> {
+        let resolved_name = self.resolve_name(name);
+        let is_backed = _backing_type.is_some();
+
+        // Build properties: backed enums have a 'value' property
+        let mut properties = Vec::new();
+        if is_backed {
+            properties.push(ClassProperty {
+                name: "value".to_string(),
+                visibility: Visibility::Public,
+                is_static: false,
+                is_readonly: true,
+                default_value: None,
+            });
+        }
+
+        // Build methods: getter for value, constructor
+        let mut methods = Vec::new();
+
+        // Constructor: __construct($value = null) { $this->value = $value; }
+        let mut ctor_params = Vec::new();
+        ctor_params.push("value".to_string());
+        let mut ctor_instrs = Vec::new();
+        if is_backed {
+            // Load $this, load $value, store property 'value'
+            ctor_instrs.push(
+                Instruction::new(Opcode::LoadVar)
+                    .with_operand1(Operand::Var("this".to_string()))
+                    .with_result(0),
+            );
+            ctor_instrs.push(
+                Instruction::new(Opcode::LoadVar)
+                    .with_operand1(Operand::Var("value".to_string()))
+                    .with_result(1),
+            );
+            // Property name constant will be at index 0
+            ctor_instrs.push(
+                Instruction::new(Opcode::StoreProperty)
+                    .with_operand1(Operand::Tmp(0))
+                    .with_operand2(Operand::Const(0))
+                    .with_result(1),
+            );
+        }
+        // return
+        ctor_instrs.push(Instruction::new(Opcode::Return));
+
+        let mut ctor_constants = Vec::new();
+        if is_backed {
+            ctor_constants.push(Zval::new_string("value".to_string()));
+        }
+
+        methods.push(ClassMethod {
+            name: "__construct".to_string(),
+            visibility: Visibility::Private,
+            is_static: false,
+            params: ctor_params,
+            instructions: ctor_instrs,
+            constants: ctor_constants,
+            exception_table: Vec::new(),
+        });
+
+        // getValue() method for backed enums
+        if is_backed {
+            let mut get_value_instrs = Vec::new();
+            get_value_instrs.push(
+                Instruction::new(Opcode::LoadVar)
+                    .with_operand1(Operand::Var("this".to_string()))
+                    .with_result(0),
+            );
+            get_value_instrs.push(
+                Instruction::new(Opcode::FetchProperty)
+                    .with_operand1(Operand::Tmp(0))
+                    .with_operand2(Operand::Const(0))
+                    .with_result(1),
+            );
+            get_value_instrs.push(
+                Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
+            );
+            methods.push(ClassMethod {
+                name: "getValue".to_string(),
+                visibility: Visibility::Public,
+                is_static: false,
+                params: Vec::new(),
+                instructions: get_value_instrs,
+                constants: vec![Zval::new_string("value".to_string())],
+                exception_table: Vec::new(),
+            });
+        }
+
+        // Compile enum case values
+        let mut enum_cases = Vec::new();
+        for case in cases {
+            let case_value = if let Some(ref expr) = case.value {
+                // Evaluate the case value expression at compile time
+                self.eval_constant_expr(expr).unwrap_or_else(|| Zval::new_null())
+            } else {
+                Zval::new_null()
+            };
+            enum_cases.push((case.name.clone(), case_value));
+        }
+
+        // Each case becomes a constant holding an enum instance
+        // For now, we store case names as static class constants
+        // and register them as enum metadata
+        let class_entry = ClassEntry {
+            name: resolved_name,
+            parent: None,
+            interfaces: Vec::new(),
+            is_abstract: true, // Cannot instantiate directly
+            is_trait: false,
+            properties,
+            methods,
+            enum_cases,
         };
 
         self.classes.push(class_entry);
@@ -1462,6 +1596,22 @@ impl Compiler {
                     Instruction::new(Opcode::FetchStaticProperty)
                         .with_operand1(Operand::Const(class_idx))
                         .with_operand2(Operand::Const(property_idx))
+                        .with_result(result_tmp),
+                );
+
+                Ok(result_tmp)
+            }
+            ExprKind::ClassConst { class_name, const_name } => {
+                // Class constant or enum case access: ClassName::CONST or EnumName::Case
+                let resolved_class = self.resolve_name(class_name);
+                let class_idx = self.add_constant(Zval::new_string(resolved_class));
+                let const_idx = self.add_constant(Zval::new_string(const_name.clone()));
+                let result_tmp = self.alloc_temp();
+
+                self.emit(
+                    Instruction::new(Opcode::FetchClassConst)
+                        .with_operand1(Operand::Const(class_idx))
+                        .with_operand2(Operand::Const(const_idx))
                         .with_result(result_tmp),
                 );
 
@@ -2426,8 +2576,8 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         StatementKind::Class { .. } => {
             // Don't recurse into class definitions
         }
-        StatementKind::Interface { .. } | StatementKind::Trait { .. } => {
-            // Don't recurse into interface/trait definitions
+        StatementKind::Interface { .. } | StatementKind::Trait { .. } | StatementKind::Enum { .. } => {
+            // Don't recurse into interface/trait/enum definitions
         }
         StatementKind::NamespaceDecl { .. } | StatementKind::UseImport { .. } => {
             // No variables to collect

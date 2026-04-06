@@ -253,3 +253,5 @@
 105_readonly_property.php:AliceAlice
 
 106_constructor_promotion.php:Alice30localhost8080example.com443-A99
+
+107_enum_basic.php:PendingActiveInactiveRedredGreengreenBlueblueHigh10

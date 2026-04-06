@@ -58,6 +58,7 @@ impl Parser {
             TokenType::Abstract => self.parse_abstract_class_declaration(),
             TokenType::Interface => self.parse_interface_declaration(),
             TokenType::Trait => self.parse_trait_declaration(),
+            TokenType::Enum => self.parse_enum_declaration(),
             TokenType::Return => self.parse_return_statement(),
             TokenType::Break => {
                 let line = self.current_token().line as u32;
@@ -1121,47 +1122,59 @@ impl Parser {
                             column,
                         };
                     } else {
-                        // Static method: ClassName::method()
-                        let method_name = match &self.current_token().token_type {
+                        // Could be static method: ClassName::method() or class constant/enum case: ClassName::CONST
+                        let const_or_method_name = match &self.current_token().token_type {
                             TokenType::Identifier(name) => {
                                 let name = name.clone();
                                 self.advance();
                                 name
                             }
-                            _ => return Err(self.error("Expected method name after '::'")),
+                            _ => return Err(self.error("Expected method or constant name after '::'")),
                         };
 
-                        // Must be followed by parentheses
-                        self.consume(
-                            &TokenType::OpenParen,
-                            "Expected '(' after static method name",
-                        )?;
-                        let mut args = Vec::new();
+                        // Check if followed by '(' - then it's a method call
+                        if self.match_token(&TokenType::OpenParen) {
+                            self.consume(
+                                &TokenType::OpenParen,
+                                "Expected '(' after static method name",
+                            )?;
+                            let mut args = Vec::new();
 
-                        if !self.match_token(&TokenType::CloseParen) {
-                            loop {
-                                args.push(self.parse_call_arg()?);
-                                if !self.match_token(&TokenType::Comma) {
-                                    break;
+                            if !self.match_token(&TokenType::CloseParen) {
+                                loop {
+                                    args.push(self.parse_call_arg()?);
+                                    if !self.match_token(&TokenType::Comma) {
+                                        break;
+                                    }
+                                    self.advance();
                                 }
-                                self.advance();
                             }
+
+                            self.consume(
+                                &TokenType::CloseParen,
+                                "Expected ')' after static method arguments",
+                            )?;
+
+                            expr = Expr {
+                                kind: ExprKind::StaticMethodCall {
+                                    class_name,
+                                    method: const_or_method_name,
+                                    args,
+                                },
+                                line,
+                                column,
+                            };
+                        } else {
+                            // Class constant or enum case access: ClassName::CONST or EnumName::Case
+                            expr = Expr {
+                                kind: ExprKind::ClassConst {
+                                    class_name,
+                                    const_name: const_or_method_name,
+                                },
+                                line,
+                                column,
+                            };
                         }
-
-                        self.consume(
-                            &TokenType::CloseParen,
-                            "Expected ')' after static method arguments",
-                        )?;
-
-                        expr = Expr {
-                            kind: ExprKind::StaticMethodCall {
-                                class_name,
-                                method: method_name,
-                                args,
-                            },
-                            line,
-                            column,
-                        };
                     }
                 }
                 TokenType::Inc => {
@@ -2225,6 +2238,101 @@ impl Parser {
                 name,
                 properties,
                 methods,
+            },
+            line,
+            column,
+        })
+    }
+
+    fn parse_enum_declaration(&mut self) -> Result<Statement, ParseError> {
+        let line = self.current_token().line as u32;
+        let column = self.current_token().column as u32;
+        self.advance(); // consume 'enum'
+
+        // Parse enum name
+        let name = if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+            let n = name.clone();
+            self.advance();
+            n
+        } else {
+            return Err(ParseError::UnexpectedToken {
+                expected: "enum name".to_string(),
+                found: format!("{:?}", self.current_token().token_type),
+                line: self.current_token().line,
+                column: self.current_token().column,
+            });
+        };
+
+        // Optional backed enum: `: int` or `: string`
+        let mut backing_type = None;
+        if self.match_token(&TokenType::Colon) {
+            self.advance(); // consume ':'
+            match &self.current_token().token_type {
+                TokenType::Int => {
+                    backing_type = Some(BackedType::Int);
+                    self.advance();
+                }
+                TokenType::String_ => {
+                    backing_type = Some(BackedType::String);
+                    self.advance();
+                }
+                _ => {
+                    return Err(ParseError::UnexpectedToken {
+                        expected: "int or string".to_string(),
+                        found: format!("{:?}", self.current_token().token_type),
+                        line: self.current_token().line,
+                        column: self.current_token().column,
+                    });
+                }
+            }
+        }
+
+        self.consume(
+            &TokenType::OpenBrace,
+            "Expected '{' after enum name",
+        )?;
+
+        let mut cases = Vec::new();
+        while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
+            // Parse 'case' keyword
+            if self.match_token(&TokenType::Case) {
+                self.advance(); // consume 'case'
+            }
+
+            // Parse case name
+            let case_name =
+                if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+                    let n = name.clone();
+                    self.advance();
+                    n
+                } else {
+                    return Err(ParseError::UnexpectedToken {
+                        expected: "case name".to_string(),
+                        found: format!("{:?}", self.current_token().token_type),
+                        line: self.current_token().line,
+                        column: self.current_token().column,
+                    });
+                };
+
+            // Optional value for backed enum: `= expr`
+            let value = if self.match_token(&TokenType::Assign) {
+                self.advance(); // consume '='
+                Some(self.parse_expression()?)
+            } else {
+                None
+            };
+
+            cases.push(EnumCase { name: case_name, value });
+            self.consume(&TokenType::Semicolon, "Expected ';' after enum case")?;
+        }
+
+        self.consume(&TokenType::CloseBrace, "Expected '}' after enum body")?;
+
+        Ok(Statement {
+            kind: StatementKind::Enum {
+                name,
+                backing_type,
+                cases,
             },
             line,
             column,

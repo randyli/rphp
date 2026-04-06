@@ -75,6 +75,7 @@ pub enum Opcode {
     StoreStaticProperty, // Write static property: ClassName::$property = value
     InitStaticMethod,    // Initialize static method call
     DoStaticMethodCall,  // Execute static method call
+    FetchClassConst,     // Read class constant or enum case: ClassName::CONST or Enum::Case
 
     // Closure operations
     CreateClosure, // Create closure from compiled data
@@ -211,6 +212,7 @@ pub struct ClassEntry {
     pub is_trait: bool,          // Whether this is a trait
     pub properties: Vec<ClassProperty>,
     pub methods: Vec<ClassMethod>,
+    pub enum_cases: Vec<(String, Zval)>, // (case_name, value) for backed enums
 }
 
 /// Closure data - compiled anonymous function with captured variables

@@ -98,6 +98,12 @@ pub enum StatementKind {
     Unset {
         variables: Vec<Expr>,
     },
+    /// Enum declaration: enum Name { case A; case B; }
+    Enum {
+        name: String,
+        backing_type: Option<BackedType>, // None for pure enum, Some(Int/String) for backed enum
+        cases: Vec<EnumCase>,
+    },
 }
 
 /// Statement
@@ -320,6 +326,11 @@ pub enum ExprKind {
         expr: Box<Expr>,
         arms: Vec<MatchArm>,
     },
+    /// Class constant access: ClassName::CONSTANT or EnumName::Case
+    ClassConst {
+        class_name: String,
+        const_name: String,
+    },
     /// Named argument (PHP 8): func(name: $value)
     NamedArg {
         name: String,
@@ -409,4 +420,18 @@ pub enum CastType {
     String,
     Bool,
     Array,
+}
+
+/// Backed enum type
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BackedType {
+    Int,
+    String,
+}
+
+/// Enum case
+#[derive(Debug, Clone)]
+pub struct EnumCase {
+    pub name: String,
+    pub value: Option<Expr>, // None for pure enum case, Some(expr) for backed enum
 }
