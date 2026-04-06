@@ -5,6 +5,7 @@ pub mod zval;
 pub use zval::{Zval, ZvalType, ZvalValue};
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 
 /// PHP string (with length and hash cache)
 #[derive(Debug, Clone)]
@@ -116,6 +117,10 @@ impl ZendArray {
 pub struct ZendObject {
     pub class_name: String,
     pub properties: HashMap<String, Zval>,
+    /// Names of readonly properties
+    pub readonly_props: HashSet<String>,
+    /// Properties that have been initialized (for readonly check)
+    pub initialized_props: HashSet<String>,
 }
 
 impl ZendObject {
@@ -123,11 +128,44 @@ impl ZendObject {
         ZendObject {
             class_name,
             properties: HashMap::new(),
+            readonly_props: HashSet::new(),
+            initialized_props: HashSet::new(),
         }
     }
 
-    pub fn set_property(&mut self, name: String, value: Zval) {
+    pub fn new_with_class(class_name: String, readonly_props: HashSet<String>) -> Self {
+        ZendObject {
+            class_name,
+            properties: HashMap::new(),
+            readonly_props,
+            initialized_props: HashSet::new(),
+        }
+    }
+
+    pub fn set_property(&mut self, name: String, value: Zval) -> Result<(), String> {
+        // Check readonly: if property is readonly and already initialized, reject
+        if self.readonly_props.contains(&name) && self.initialized_props.contains(&name) {
+            return Err(format!(
+                "Cannot modify readonly property {}::${}",
+                self.class_name, name
+            ));
+        }
+        self.initialized_props.insert(name.clone());
         self.properties.insert(name, value);
+        Ok(())
+    }
+
+    /// Set a property's default value during object construction.
+    /// For readonly properties, sets the value but does NOT mark as initialized,
+    /// allowing the constructor to override it.
+    pub fn set_default_property(&mut self, name: String, value: Zval) {
+        if self.readonly_props.contains(&name) {
+            // Don't mark readonly as initialized - constructor will do that
+            self.properties.insert(name, value);
+        } else {
+            self.initialized_props.insert(name.clone());
+            self.properties.insert(name, value);
+        }
     }
 
     pub fn get_property(&self, name: &str) -> Option<&Zval> {

@@ -139,6 +139,21 @@ impl Zval {
         }
     }
 
+    pub fn new_object_with_readonly(
+        class_name: String,
+        readonly_props: std::collections::HashSet<String>,
+    ) -> Self {
+        Zval {
+            value: ZvalValue::Object(Rc::new(RefCell::new(super::ZendObject::new_with_class(
+                class_name,
+                readonly_props,
+            )))),
+            type_info: ZvalType::Object,
+            refcount: 1,
+            is_ref: false,
+        }
+    }
+
     pub fn new_closure(closure_val: ClosureValue) -> Self {
         Zval {
             value: ZvalValue::Closure(Rc::new(RefCell::new(closure_val))),

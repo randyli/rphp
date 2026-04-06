@@ -98,10 +98,8 @@ fn json_to_zval(value: &serde_json::Value, assoc: bool) -> Zval {
                 for (k, v) in map {
                     properties.insert(k.clone(), json_to_zval(v, assoc));
                 }
-                let obj = crate::zend::types::ZendObject {
-                    class_name: "stdClass".to_string(),
-                    properties,
-                };
+                let mut obj = crate::zend::types::ZendObject::new("stdClass".to_string());
+                obj.properties = properties;
                 Zval {
                     value: ZvalValue::Object(Rc::new(RefCell::new(obj))),
                     type_info: crate::zend::types::ZvalType::Object,

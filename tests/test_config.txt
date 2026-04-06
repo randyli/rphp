@@ -247,3 +247,7 @@
 # =============================================================================
 
 103_match_basic.php:twotwo or threegreeting
+
+104_named_args.php:Alice-30-NYCBob-25-LACharlie-35-SF15|12
+
+105_readonly_property.php:AliceAlice

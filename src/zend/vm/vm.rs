@@ -85,18 +85,21 @@ struct ExecutionFrame {
 struct PendingCall {
     function_name: String,
     args: Vec<Zval>,
+    named_args: Vec<(String, Zval)>,
 }
 
 struct PendingMethodCall {
     object: Zval,
     method_name: String,
     args: Vec<Zval>,
+    named_args: Vec<(String, Zval)>,
 }
 
 struct PendingStaticMethodCall {
     class_name: String,
     method_name: String,
     args: Vec<Zval>,
+    named_args: Vec<(String, Zval)>,
 }
 
 impl ExecutionFrame {
@@ -239,12 +242,14 @@ impl ZendVM {
                     name: "message".to_string(),
                     visibility: Visibility::Protected,
                     is_static: false,
+                    is_readonly: false,
                     default_value: Some(Zval::new_string("".to_string())),
                 },
                 ClassProperty {
                     name: "code".to_string(),
                     visibility: Visibility::Protected,
                     is_static: false,
+                    is_readonly: false,
                     default_value: Some(Zval::new_long(0)),
                 },
             ],
@@ -728,6 +733,7 @@ impl ZendVM {
                     self.current_frame.pending_call = Some(PendingCall {
                         function_name: func_name,
                         args: Vec::new(),
+                        named_args: Vec::new(),
                     });
                 }
             }
@@ -748,9 +754,33 @@ impl ZendVM {
                 }
             }
 
+            Opcode::SendNamed => {
+                if let (Some(Operand::Tmp(tmp_idx)), Some(Operand::Const(name_idx))) =
+                    (&inst.operand1, &inst.operand2)
+                {
+                    let value = self.get_temp(*tmp_idx, inst.lineno)?;
+                    let name_zval = self.current_frame.constants[*name_idx].clone();
+                    let name = name_zval.to_string();
+                    if let Some(ref mut static_call) = self.current_frame.pending_static_method_call
+                    {
+                        static_call.named_args.push((name, value));
+                    } else if let Some(ref mut method_call) = self.current_frame.pending_method_call
+                    {
+                        method_call.named_args.push((name, value));
+                    } else if let Some(ref mut call) = self.current_frame.pending_call {
+                        call.named_args.push((name, value));
+                    }
+                }
+            }
+
             Opcode::DoFcall => {
                 if let Some(call) = self.current_frame.pending_call.take() {
-                    let result = self.call_function(&call.function_name, call.args, inst.lineno)?;
+                    let result = self.call_function(
+                        &call.function_name,
+                        call.args,
+                        call.named_args,
+                        inst.lineno,
+                    )?;
                     if self.debug {
                         eprintln!("[DEBUG] DoFcall got return value: {:?}", result);
                     }
@@ -806,8 +836,26 @@ impl ZendVM {
                             ));
                         }
 
-                        // Create new object
-                        let obj = Zval::new_object(class_name.clone());
+                        // Collect readonly property names from parent and self
+                        let mut readonly_props = std::collections::HashSet::new();
+                        if let Some(parent_name) = &class_entry.parent {
+                            if let Some(parent_entry) = self.classes.get(parent_name) {
+                                for prop in &parent_entry.properties {
+                                    if prop.is_readonly {
+                                        readonly_props.insert(prop.name.clone());
+                                    }
+                                }
+                            }
+                        }
+                        for prop in &class_entry.properties {
+                            if prop.is_readonly {
+                                readonly_props.insert(prop.name.clone());
+                            }
+                        }
+
+                        // Create new object with readonly info
+                        let obj =
+                            Zval::new_object_with_readonly(class_name.clone(), readonly_props);
 
                         // Initialize default property values (including inherited from parent class)
                         if let ZvalValue::Object(obj_rc) = &obj.value {
@@ -821,7 +869,8 @@ impl ZendVM {
                                             .default_value
                                             .clone()
                                             .unwrap_or_else(|| Zval::new_null());
-                                        obj_ref.set_property(prop.name.clone(), default_value);
+                                        obj_ref
+                                            .set_default_property(prop.name.clone(), default_value);
                                     }
                                 }
                             }
@@ -832,7 +881,7 @@ impl ZendVM {
                                     .default_value
                                     .clone()
                                     .unwrap_or_else(|| Zval::new_null());
-                                obj_ref.set_property(prop.name.clone(), default_value);
+                                obj_ref.set_default_property(prop.name.clone(), default_value);
                             }
                         }
 
@@ -890,7 +939,9 @@ impl ZendVM {
 
                     if let ZvalValue::Object(obj_rc) = &obj.value {
                         let mut obj_ref = obj_rc.borrow_mut();
-                        obj_ref.set_property(prop_name, value);
+                        if let Err(msg) = obj_ref.set_property(prop_name, value) {
+                            return Err(RuntimeError::new(msg, inst.lineno));
+                        }
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected object, found {:?}", obj.type_info),
@@ -913,6 +964,7 @@ impl ZendVM {
                         object: obj,
                         method_name,
                         args: Vec::new(),
+                        named_args: Vec::new(),
                     });
                 }
             }
@@ -924,6 +976,7 @@ impl ZendVM {
                         method_call.object,
                         &method_call.method_name,
                         method_call.args,
+                        method_call.named_args,
                         inst.lineno,
                     )?;
                     if let Some(result_idx) = inst.result {
@@ -1030,6 +1083,7 @@ impl ZendVM {
                         class_name,
                         method_name,
                         args: Vec::new(),
+                        named_args: Vec::new(),
                     });
                 }
             }
@@ -1056,6 +1110,7 @@ impl ZendVM {
                         &resolved_class,
                         &static_call.method_name,
                         static_call.args,
+                        static_call.named_args,
                         inst.lineno,
                     )?;
                     if let Some(result_idx) = inst.result {
@@ -1382,6 +1437,50 @@ impl ZendVM {
         Ok(())
     }
 
+    /// Resolve named arguments to positional based on function/method parameter names.
+    /// Positional args come first, named args fill in remaining slots by name.
+    fn resolve_named_args(
+        &self,
+        positional_args: Vec<Zval>,
+        named_args: Vec<(String, Zval)>,
+        param_names: &[String],
+        lineno: u32,
+    ) -> Result<Vec<Zval>, RuntimeError> {
+        let num_params = param_names.len();
+        let mut resolved =
+            vec![Zval::new_null(); num_params.max(positional_args.len() + named_args.len())];
+
+        // Fill in positional args first
+        for (i, arg) in positional_args.into_iter().enumerate() {
+            if i < resolved.len() {
+                resolved[i] = arg;
+            }
+        }
+
+        // Fill in named args by matching name to param index
+        for (name, value) in named_args {
+            // Strip leading $ if present
+            let clean_name = name.strip_prefix('$').unwrap_or(&name);
+            if let Some(idx) = param_names
+                .iter()
+                .position(|p| p == clean_name || p.strip_prefix('$').unwrap_or(p) == clean_name)
+            {
+                if idx < resolved.len() {
+                    resolved[idx] = value;
+                }
+            } else {
+                return Err(RuntimeError::new(
+                    format!("Unknown named parameter '${}'", name),
+                    lineno,
+                ));
+            }
+        }
+
+        // Trim to actual param count
+        resolved.truncate(num_params);
+        Ok(resolved)
+    }
+
     fn is_class_or_subclass(&self, object_class: &str, target_class: &str) -> bool {
         if object_class == target_class {
             return true;
@@ -1698,6 +1797,7 @@ impl ZendVM {
         &mut self,
         name: &str,
         args: Vec<Zval>,
+        named_args: Vec<(String, Zval)>,
         lineno: u32,
     ) -> Result<Zval, RuntimeError> {
         if self.debug {
@@ -1724,12 +1824,32 @@ impl ZendVM {
         if let Some(ref zval) = closure_val {
             if let ZvalValue::Closure(closure_rc) = &zval.value {
                 let closure = closure_rc.borrow();
-                return self.call_closure(&closure, args, lineno);
+                // For closures, resolve named args against closure params
+                let resolved_args = if !named_args.is_empty() {
+                    let param_names: Vec<String> = closure.params.iter().cloned().collect();
+                    self.resolve_named_args(args, named_args, &param_names, lineno)?
+                } else {
+                    args
+                };
+                return self.call_closure(&closure, resolved_args, lineno);
             }
         }
 
+        // Resolve named arguments to positional
+        let mut resolved_args = args;
+        if !named_args.is_empty() {
+            // Look up param names from user-defined function
+            let param_names: Vec<String> = if let Some(ref func) = self.resolve_function(name) {
+                func.params.clone()
+            } else {
+                Vec::new()
+            };
+            resolved_args =
+                self.resolve_named_args(resolved_args, named_args, &param_names, lineno)?;
+        }
+
         // Check for built-in functions first
-        if let Some(result) = self.call_builtin_function(name, args.clone(), lineno)? {
+        if let Some(result) = self.call_builtin_function(name, resolved_args.clone(), lineno)? {
             return Ok(result);
         }
 
@@ -1749,7 +1869,7 @@ impl ZendVM {
 
         // Bind parameters
         for (i, param_name) in func.params.iter().enumerate() {
-            if let Some(arg) = args.get(i) {
+            if let Some(arg) = resolved_args.get(i) {
                 new_frame
                     .symbol_table
                     .insert(param_name.clone(), arg.clone());
@@ -1812,6 +1932,7 @@ impl ZendVM {
         object: Zval,
         method_name: &str,
         args: Vec<Zval>,
+        named_args: Vec<(String, Zval)>,
         lineno: u32,
     ) -> Result<Zval, RuntimeError> {
         // Get class name from object
@@ -1867,6 +1988,13 @@ impl ZendVM {
 
         let method = method_found.unwrap();
 
+        // Resolve named arguments to positional
+        let mut resolved_args = args;
+        if !named_args.is_empty() {
+            resolved_args =
+                self.resolve_named_args(resolved_args, named_args, &method.params, lineno)?;
+        }
+
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
@@ -1877,7 +2005,7 @@ impl ZendVM {
         new_frame.symbol_table.insert("this".to_string(), object);
 
         // Bind parameters (with default values for built-in Exception and subclasses)
-        let mut padded_args = args.clone();
+        let mut padded_args = resolved_args.clone();
         if self.is_class_or_subclass(&class_name, "Exception") && method_name == "__construct" {
             while padded_args.len() < method.params.len() {
                 if padded_args.len() == 0 {
@@ -1932,6 +2060,7 @@ impl ZendVM {
         class_name: &str,
         method_name: &str,
         args: Vec<Zval>,
+        named_args: Vec<(String, Zval)>,
         lineno: u32,
     ) -> Result<Zval, RuntimeError> {
         // Find the class definition with namespace fallback
@@ -1985,6 +2114,13 @@ impl ZendVM {
 
         let method = method_found.unwrap();
 
+        // Resolve named arguments to positional
+        let mut resolved_args = args;
+        if !named_args.is_empty() {
+            resolved_args =
+                self.resolve_named_args(resolved_args, named_args, &method.params, lineno)?;
+        }
+
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
@@ -1993,7 +2129,7 @@ impl ZendVM {
 
         // Bind parameters (no $this for static methods)
         for (i, param_name) in method.params.iter().enumerate() {
-            if let Some(arg) = args.get(i) {
+            if let Some(arg) = resolved_args.get(i) {
                 new_frame
                     .symbol_table
                     .insert(param_name.clone(), arg.clone());

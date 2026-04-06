@@ -97,6 +97,60 @@ impl Compiler {
         }
     }
 
+    /// Look up parameter names for a user-defined function.
+    /// Returns empty vec for built-in functions (resolved at runtime).
+    fn lookup_function_params(&self, func_name: &str) -> Vec<String> {
+        // Check compiled functions
+        if let Some(func) = self.functions.iter().find(|f| f.name == func_name) {
+            return func.params.clone();
+        }
+        // For built-in functions, params are resolved at runtime in the VM
+        Vec::new()
+    }
+
+    /// Resolve named arguments to positional order based on parameter names.
+    /// Positional args keep their order; named args are placed by matching param name.
+    fn resolve_named_args(&self, args: &[Expr], param_names: &[String]) -> Vec<Expr> {
+        if param_names.is_empty() {
+            return args.to_vec();
+        }
+
+        let mut result: Vec<Option<Expr>> = vec![None; param_names.len()];
+        let mut positional_count = 0usize;
+
+        for arg in args {
+            if let ExprKind::NamedArg { name, value } = &arg.kind {
+                // Named arg: match to param by name
+                let clean_name = name.strip_prefix('$').unwrap_or(name);
+                if let Some(idx) = param_names.iter().position(|p| {
+                    let pname = p.strip_prefix('$').unwrap_or(p);
+                    pname == clean_name
+                }) {
+                    result[idx] = Some((**value).clone());
+                }
+                // If name not found, leave as None (VM will error)
+            } else {
+                // Positional arg
+                if positional_count < param_names.len() {
+                    result[positional_count] = Some(arg.clone());
+                }
+                positional_count += 1;
+            }
+        }
+
+        // Convert to Vec<Expr>, using placeholder for missing args
+        result
+            .into_iter()
+            .map(|opt| {
+                opt.unwrap_or_else(|| Expr {
+                    kind: ExprKind::Literal(Literal::Null),
+                    line: 0,
+                    column: 0,
+                })
+            })
+            .collect()
+    }
+
     fn compile_statement(&mut self, stmt: &Statement) -> Result<(), CompileError> {
         self.current_line = stmt.line;
 
@@ -1092,14 +1146,18 @@ impl Compiler {
                 // Resolve function name with namespace
                 let resolved_callee = self.resolve_name(callee);
 
+                // Resolve named arguments to positional order
+                let param_names = self.lookup_function_params(&resolved_callee);
+                let ordered_args = self.resolve_named_args(args, &param_names);
+
                 // Initialize function call
                 self.emit(
                     Instruction::new(Opcode::InitFcall)
                         .with_operand1(Operand::Var(resolved_callee)),
                 );
 
-                // Pass arguments
-                for arg in args {
+                // Pass arguments in positional order
+                for arg in &ordered_args {
                     let arg_tmp = self.compile_expr(arg)?;
                     self.emit(
                         Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
@@ -1278,10 +1336,21 @@ impl Compiler {
 
                 // Then send arguments
                 for arg in args {
-                    let arg_tmp = self.compile_expr(arg)?;
-                    self.emit(
-                        Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
-                    );
+                    if let ExprKind::NamedArg { name, value } = &arg.kind {
+                        // Named arg: compile the value and emit SendNamed with the name
+                        let arg_tmp = self.compile_expr(value)?;
+                        let name_idx = self.add_constant(Zval::new_string(name.clone()));
+                        self.emit(
+                            Instruction::new(Opcode::SendNamed)
+                                .with_operand1(Operand::Tmp(arg_tmp))
+                                .with_operand2(Operand::Const(name_idx)),
+                        );
+                    } else {
+                        let arg_tmp = self.compile_expr(arg)?;
+                        self.emit(
+                            Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                        );
+                    }
                 }
 
                 // Execute method call
@@ -1342,10 +1411,20 @@ impl Compiler {
 
                 // Send arguments
                 for arg in args {
-                    let arg_tmp = self.compile_expr(arg)?;
-                    self.emit(
-                        Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
-                    );
+                    if let ExprKind::NamedArg { name, value } = &arg.kind {
+                        let arg_tmp = self.compile_expr(value)?;
+                        let name_idx = self.add_constant(Zval::new_string(name.clone()));
+                        self.emit(
+                            Instruction::new(Opcode::SendNamed)
+                                .with_operand1(Operand::Tmp(arg_tmp))
+                                .with_operand2(Operand::Const(name_idx)),
+                        );
+                    } else {
+                        let arg_tmp = self.compile_expr(arg)?;
+                        self.emit(
+                            Instruction::new(Opcode::SendVal).with_operand1(Operand::Tmp(arg_tmp)),
+                        );
+                    }
                 }
 
                 // Execute static method call
@@ -1886,6 +1965,11 @@ impl Compiler {
 
                 Ok(result_tmp)
             }
+            ExprKind::NamedArg { value, .. } => {
+                // NamedArg should normally be handled by call compilation,
+                // but if it leaks through, compile the inner value
+                self.compile_expr(value)
+            }
         }
     }
 
@@ -1966,6 +2050,7 @@ impl Compiler {
                 name: prop.name.clone(),
                 visibility: prop.visibility,
                 is_static: prop.is_static,
+                is_readonly: prop.is_readonly,
                 default_value,
             });
         }

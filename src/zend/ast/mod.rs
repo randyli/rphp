@@ -113,6 +113,7 @@ pub struct Statement {
 pub struct Property {
     pub visibility: Visibility,
     pub is_static: bool,
+    pub is_readonly: bool,
     pub name: String,
     pub type_decl: Option<TypeDeclaration>,
     pub default_value: Option<Expr>,
@@ -315,6 +316,11 @@ pub enum ExprKind {
     Match {
         expr: Box<Expr>,
         arms: Vec<MatchArm>,
+    },
+    /// Named argument (PHP 8): func(name: $value)
+    NamedArg {
+        name: String,
+        value: Box<Expr>,
     },
 }
 

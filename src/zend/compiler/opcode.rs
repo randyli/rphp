@@ -48,6 +48,7 @@ pub enum Opcode {
     // Function calls
     InitFcall,
     SendVal,
+    SendNamed, // Named argument: operand2 = param name const
     DoFcall,
     Return,
 
@@ -184,6 +185,7 @@ pub struct ClassProperty {
     pub name: String,
     pub visibility: crate::zend::ast::Visibility,
     pub is_static: bool,
+    pub is_readonly: bool,
     pub default_value: Option<Zval>,
 }
 

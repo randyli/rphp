@@ -433,10 +433,19 @@ impl Parser {
                     false
                 };
 
+            // Check for 'readonly' modifier (properties only)
+            let is_readonly = if self.match_token(&TokenType::Readonly) {
+                self.advance();
+                true
+            } else {
+                false
+            };
+
             self.parse_class_member(
                 visibility,
                 is_static,
                 is_abstract,
+                is_readonly,
                 &mut properties,
                 &mut methods,
             )?;
@@ -958,7 +967,7 @@ impl Parser {
 
                         if !self.match_token(&TokenType::CloseParen) {
                             loop {
-                                args.push(self.parse_expression()?);
+                                args.push(self.parse_call_arg()?);
                                 if !self.match_token(&TokenType::Comma) {
                                     break;
                                 }
@@ -1026,7 +1035,7 @@ impl Parser {
 
                         if !self.match_token(&TokenType::CloseParen) {
                             loop {
-                                args.push(self.parse_expression()?);
+                                args.push(self.parse_call_arg()?);
                                 if !self.match_token(&TokenType::Comma) {
                                     break;
                                 }
@@ -1131,7 +1140,7 @@ impl Parser {
 
                         if !self.match_token(&TokenType::CloseParen) {
                             loop {
-                                args.push(self.parse_expression()?);
+                                args.push(self.parse_call_arg()?);
                                 if !self.match_token(&TokenType::Comma) {
                                     break;
                                 }
@@ -1182,6 +1191,37 @@ impl Parser {
         }
 
         Ok(expr)
+    }
+
+    /// Parse a single call argument, detecting named arguments (name: value).
+    fn parse_call_arg(&mut self) -> Result<Expr, ParseError> {
+        // Peek ahead: if we see an identifier followed by ':' (but not '::'),
+        // treat it as a named argument.
+        if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+            // Check if next token is ':' but not '::'
+            if let Some(next_token) = self.peek_token_at(1) {
+                if next_token.token_type == TokenType::Colon {
+                    // Check that it's not followed by another ':' (which would be '::')
+                    let after_colon = self.peek_token_at(2);
+                    if !after_colon.map_or(false, |t| t.token_type == TokenType::Colon) {
+                        // It's a named argument: name: value
+                        self.advance(); // consume name
+                        self.advance(); // consume ':'
+                        let value = self.parse_expression()?;
+                        return Ok(Expr {
+                            kind: ExprKind::NamedArg {
+                                name: name.clone(),
+                                value: Box::new(value),
+                            },
+                            line: self.current_token().line as u32,
+                            column: self.current_token().column as u32,
+                        });
+                    }
+                }
+            }
+        }
+        // Regular positional argument
+        self.parse_expression()
     }
 
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
@@ -1771,13 +1811,14 @@ impl Parser {
         }
     }
 
-    /// Parse a class member (method or property) after visibility/static/abstract modifiers
+    /// Parse a class member (method or property) after visibility/static/abstract/readonly modifiers
     /// have been consumed. Used by both class and abstract class declarations.
     fn parse_class_member(
         &mut self,
         visibility: Visibility,
         is_static: bool,
         is_abstract: bool,
+        is_readonly: bool,
         properties: &mut Vec<Property>,
         methods: &mut Vec<Method>,
     ) -> Result<(), ParseError> {
@@ -1846,6 +1887,7 @@ impl Parser {
             properties.push(Property {
                 visibility,
                 is_static,
+                is_readonly,
                 name: prop_name,
                 type_decl,
                 default_value,
@@ -2120,6 +2162,7 @@ impl Parser {
                     properties.push(Property {
                         visibility,
                         is_static,
+                        is_readonly: false,
                         name: prop_name,
                         type_decl,
                         default_value,
