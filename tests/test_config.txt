@@ -251,3 +251,5 @@
 104_named_args.php:Alice-30-NYCBob-25-LACharlie-35-SF15|12
 
 105_readonly_property.php:AliceAlice
+
+106_constructor_promotion.php:Alice30localhost8080example.com443-A99

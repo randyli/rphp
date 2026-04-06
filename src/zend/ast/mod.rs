@@ -189,6 +189,9 @@ pub struct Parameter {
     pub name: String,
     pub type_decl: Option<TypeDeclaration>,
     pub default_value: Option<Expr>,
+    // For constructor property promotion:
+    pub visibility: Option<Visibility>, // Some(...) = promoted property
+    pub is_readonly: bool,             // readonly promoted property
 }
 
 /// Expression types

@@ -1751,6 +1751,35 @@ impl Parser {
         let mut params = Vec::new();
         if !self.match_token(&TokenType::CloseParen) {
             loop {
+                // Check for constructor property promotion: visibility [readonly] [type] $name
+                let visibility = match &self.current_token().token_type {
+                    TokenType::Public => {
+                        let vis = Visibility::Public;
+                        self.advance();
+                        Some(vis)
+                    }
+                    TokenType::Private => {
+                        let vis = Visibility::Private;
+                        self.advance();
+                        Some(vis)
+                    }
+                    TokenType::Protected => {
+                        let vis = Visibility::Protected;
+                        self.advance();
+                        Some(vis)
+                    }
+                    _ => None,
+                };
+
+                let is_readonly = if visibility.is_some()
+                    && self.current_token().token_type == TokenType::Readonly
+                {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+
                 let type_decl = if self.is_type_keyword() {
                     Some(self.parse_type_declaration()?)
                 } else {
@@ -1761,10 +1790,21 @@ impl Parser {
                     TokenType::Variable(var_name) => {
                         let param_name = var_name.clone();
                         self.advance();
+
+                        // Parse default value
+                        let default_value = if self.match_token(&TokenType::Assign) {
+                            self.advance();
+                            Some(self.parse_expression()?)
+                        } else {
+                            None
+                        };
+
                         params.push(Parameter {
                             name: param_name,
                             type_decl,
-                            default_value: None,
+                            default_value,
+                            visibility,
+                            is_readonly,
                         });
                     }
                     _ => return Err(self.error("Expected parameter name")),

@@ -749,8 +749,88 @@ impl Compiler {
         let resolved_name = self.resolve_name(name);
         let resolved_parent = parent.map(|p| self.resolve_name(p));
 
+        // Collect constructor promoted properties before compiling
+        let promoted_props = self.collect_promoted_properties(methods);
         let mut compiled_properties = self.compile_properties(properties)?;
+
+        // Add promoted properties to the class
+        for (param, _prop) in &promoted_props {
+            compiled_properties.push(ClassProperty {
+                name: param.name.clone(),
+                visibility: param.visibility.unwrap_or(Visibility::Public),
+                is_static: false,
+                is_readonly: param.is_readonly,
+                default_value: param.default_value.as_ref().map(|e| {
+                    // Evaluate constant default value at compile time
+                    self.eval_constant_expr(e).unwrap_or_else(|| Zval::new_null())
+                }),
+            });
+        }
+
         let mut compiled_methods = self.compile_methods(methods)?;
+
+        // Inject $this->prop = $param code into __construct for promoted properties
+        if !promoted_props.is_empty() {
+            if let Some(ctor) = compiled_methods.iter_mut().find(|m| m.name == "__construct") {
+                let temps_per_prop = 2u32; // this_tmp + val_tmp
+                let total_temps = (promoted_props.len() as u32) * temps_per_prop;
+                let init_instr_count = promoted_props.len() * 3; // 3 instructions per prop
+
+                // Shift existing temp indices and jump targets in constructor body
+                for instr in &mut ctor.instructions {
+                    if let Some(Operand::Tmp(idx)) = &mut instr.operand1 {
+                        *idx += total_temps;
+                    }
+                    if let Some(Operand::Tmp(idx)) = &mut instr.operand2 {
+                        *idx += total_temps;
+                    }
+                    if let Some(ref mut idx) = instr.result {
+                        *idx += total_temps;
+                    }
+                    // Shift jump targets since we're prepending instructions
+                    if let Some(Operand::JumpTarget(idx)) = &mut instr.operand2 {
+                        *idx += init_instr_count;
+                    }
+                }
+
+                let mut init_instrs: Vec<Instruction> = Vec::new();
+                for (i, (param, _prop)) in promoted_props.iter().enumerate() {
+                    let base_tmp = (i as u32) * temps_per_prop;
+                    let this_tmp = base_tmp;
+                    let val_tmp = base_tmp + 1;
+
+                    // Load $this into temp
+                    init_instrs.push(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("this".to_string()))
+                            .with_result(this_tmp),
+                    );
+
+                    // Load param value into temp
+                    init_instrs.push(
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var(param.name.clone()))
+                            .with_result(val_tmp),
+                    );
+
+                    // Store property: operand1=obj, operand2=prop_name_const, result=value
+                    // Add constant to method's constant pool (not class compiler's)
+                    let prop_idx = ctor.constants.len();
+                    ctor.constants.push(Zval::new_string(param.name.clone()));
+                    init_instrs.push(
+                        Instruction::new(Opcode::StoreProperty)
+                            .with_operand1(Operand::Tmp(this_tmp))
+                            .with_operand2(Operand::Const(prop_idx))
+                            .with_result(val_tmp),
+                    );
+                }
+
+                // Prepend init instructions to constructor body
+                let mut combined = init_instrs;
+                combined.append(&mut ctor.instructions);
+                ctor.instructions = combined;
+            }
+        }
 
         // Flatten trait methods and properties into this class
         for trait_name in traits {
@@ -2025,6 +2105,63 @@ impl Compiler {
         }
         for pos in loop_ctx.continue_positions {
             self.patch_jump_operand1(pos, continue_target);
+        }
+    }
+
+    /// Scan __construct for promoted properties.
+    /// Returns Vec of (Parameter, Property) pairs.
+    fn collect_promoted_properties(
+        &self,
+        methods: &[Method],
+    ) -> Vec<(Parameter, crate::zend::ast::Property)> {
+        let mut result = Vec::new();
+        for method in methods {
+            if method.name == "__construct" {
+                for param in &method.params {
+                    if param.visibility.is_some() {
+                        // This is a promoted property
+                        let ast_prop = crate::zend::ast::Property {
+                            visibility: param.visibility.unwrap(),
+                            is_static: false,
+                            is_readonly: param.is_readonly,
+                            name: param.name.clone(),
+                            type_decl: param.type_decl.clone(),
+                            default_value: param.default_value.clone(),
+                        };
+                        result.push((param.clone(), ast_prop));
+                    }
+                }
+                break;
+            }
+        }
+        result
+    }
+
+    /// Evaluate a constant expression at compile time (for promoted property defaults).
+    fn eval_constant_expr(&self, expr: &Expr) -> Option<Zval> {
+        match &expr.kind {
+            ExprKind::Literal(lit) => match lit {
+                Literal::Null => Some(Zval::new_null()),
+                Literal::Bool(b) => Some(Zval::new_bool(*b)),
+                Literal::Long(n) => Some(Zval::new_long(*n)),
+                Literal::Double(f) => Some(Zval::new_double(*f)),
+                Literal::String(s) => Some(Zval::new_string(s.clone())),
+            },
+            ExprKind::Unary { op, operand } => {
+                let val = self.eval_constant_expr(operand)?;
+                match op {
+                    crate::zend::ast::UnaryOp::Not => Some(Zval::new_bool(!val.to_bool())),
+                    crate::zend::ast::UnaryOp::Minus => {
+                        if let crate::zend::types::ZvalValue::Long(n) = &val.value {
+                            Some(Zval::new_long(-n))
+                        } else {
+                            None
+                        }
+                    }
+                    crate::zend::ast::UnaryOp::Plus => Some(val),
+                }
+            }
+            _ => None,
         }
     }
 
