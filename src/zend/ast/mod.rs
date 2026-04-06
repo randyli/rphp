@@ -27,8 +27,8 @@ pub enum StatementKind {
     },
     Foreach {
         array: Expr,
-        key: Option<String>,   // Optional key variable
-        value: String,          // Value variable
+        key: Option<String>, // Optional key variable
+        value: String,       // Value variable
         body: Vec<Statement>,
     },
     Function {
@@ -57,7 +57,7 @@ pub enum StatementKind {
     },
     Interface {
         name: String,
-        extends: Vec<String>,    // Parent interfaces
+        extends: Vec<String>, // Parent interfaces
         methods: Vec<InterfaceMethod>,
     },
     Trait {
@@ -67,12 +67,12 @@ pub enum StatementKind {
     },
     /// Namespace declaration: namespace App\Models;
     NamespaceDecl {
-        name: String,  // e.g. "App\\Models"
+        name: String, // e.g. "App\\Models"
     },
     /// Use import: use App\Models\User; or use App\Models\User as UserModel;
     UseImport {
-        fqn: String,            // Fully qualified name: "App\\Models\\User"
-        alias: Option<String>,  // Optional alias: "UserModel"
+        fqn: String,           // Fully qualified name: "App\\Models\\User"
+        alias: Option<String>, // Optional alias: "UserModel"
     },
     /// Switch statement: switch($x) { case 1: ... break; default: ... }
     Switch {
@@ -123,11 +123,11 @@ pub struct Property {
 pub struct Method {
     pub visibility: Visibility,
     pub is_static: bool,
-    pub is_abstract: bool,       // Whether this is an abstract method
+    pub is_abstract: bool, // Whether this is an abstract method
     pub name: String,
     pub params: Vec<Parameter>,
     pub return_type: Option<TypeDeclaration>,
-    pub body: Vec<Statement>,    // Empty for abstract methods
+    pub body: Vec<Statement>, // Empty for abstract methods
 }
 
 /// Interface method (always abstract, always public)
@@ -141,16 +141,16 @@ pub struct InterfaceMethod {
 /// Catch clause in try/catch statement
 #[derive(Debug, Clone)]
 pub struct CatchClause {
-    pub types: Vec<String>,       // Exception class names (multi-catch: Exception | RuntimeException)
-    pub variable: String,          // The $e variable name
+    pub types: Vec<String>, // Exception class names (multi-catch: Exception | RuntimeException)
+    pub variable: String,   // The $e variable name
     pub body: Vec<Statement>,
 }
 
 /// Switch case clause
 #[derive(Debug, Clone)]
 pub struct SwitchCase {
-    pub value: Expr,             // Case expression value
-    pub body: Vec<Statement>,    // Case body statements
+    pub value: Expr,          // Case expression value
+    pub body: Vec<Statement>, // Case body statements
 }
 
 /// Visibility modifier
@@ -311,6 +311,19 @@ pub enum ExprKind {
     List {
         variables: Vec<Option<Box<Expr>>>,
     },
+    /// Match expression (PHP 8): match($x) { 1 => 'one', default => 'other' }
+    Match {
+        expr: Box<Expr>,
+        arms: Vec<MatchArm>,
+    },
+}
+
+/// Match arm: patterns (multiple values with comma) => body expression
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub patterns: Vec<Expr>, // Multiple values: 2, 3 => 'two or three'
+    pub is_default: bool,    // default => 'other'
+    pub body: Expr,
 }
 
 /// Expression

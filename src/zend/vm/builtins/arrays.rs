@@ -1,8 +1,8 @@
 use crate::error::RuntimeError;
-use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
+use crate::zend::types::{ArrayKey, ZendArray, Zval, ZvalValue};
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::cell::RefCell;
 
 /// count() - Returns array length
 pub fn builtin_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
@@ -15,7 +15,7 @@ pub fn builtin_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
     }
     match &args[0].value {
         ZvalValue::Array(arr) => Ok(Zval::new_long(arr.borrow().len() as i64)),
-        _ => Ok(Zval::new_long(0))
+        _ => Ok(Zval::new_long(0)),
     }
 }
 
@@ -41,7 +41,7 @@ pub fn builtin_array_push(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
             message: "array_push() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -68,7 +68,7 @@ pub fn builtin_array_pop(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeEr
             message: "array_pop() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -96,7 +96,7 @@ pub fn builtin_in_array(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErr
             message: "in_array() expects parameter 2 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -173,7 +173,7 @@ pub fn builtin_array_keys(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
             message: "array_keys() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -202,7 +202,7 @@ pub fn builtin_array_values(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtim
             message: "array_values() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -261,7 +261,7 @@ pub fn builtin_array_sum(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeEr
             message: "array_sum() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
@@ -294,12 +294,17 @@ pub fn builtin_array_reverse(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
             message: "array_reverse() expects parameter 1 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
 /// Helper: extract a ZendArray reference from args at given index
-fn expect_array<'a>(args: &'a [Zval], idx: usize, func_name: &str, lineno: u32) -> Result<&'a Rc<RefCell<ZendArray>>, RuntimeError> {
+fn expect_array<'a>(
+    args: &'a [Zval],
+    idx: usize,
+    func_name: &str,
+    lineno: u32,
+) -> Result<&'a Rc<RefCell<ZendArray>>, RuntimeError> {
     match &args[idx].value {
         ZvalValue::Array(arr) => Ok(arr),
         _ => Err(RuntimeError {
@@ -473,7 +478,8 @@ pub fn builtin_array_combine(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
 
     if keys_ref.elements.len() != vals_ref.elements.len() {
         return Err(RuntimeError {
-            message: "array_combine(): Both parameters should have an equal number of elements".to_string(),
+            message: "array_combine(): Both parameters should have an equal number of elements"
+                .to_string(),
             line: lineno,
             file: None,
         });
@@ -660,19 +666,29 @@ pub fn builtin_range(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
                 let mut c = start_ch;
                 loop {
                     result.push(Zval::new_string((c as char).to_string()));
-                    if c >= end_ch { break; }
+                    if c >= end_ch {
+                        break;
+                    }
                     let next = c.saturating_add(step);
-                    if next <= c { break; } // overflow
+                    if next <= c {
+                        break;
+                    } // overflow
                     c = next;
                 }
             } else {
                 let mut c = start_ch;
                 loop {
                     result.push(Zval::new_string((c as char).to_string()));
-                    if c <= end_ch { break; }
-                    if c < step { break; } // underflow
+                    if c <= end_ch {
+                        break;
+                    }
+                    if c < step {
+                        break;
+                    } // underflow
                     let next = c.saturating_sub(step);
-                    if next >= c { break; }
+                    if next >= c {
+                        break;
+                    }
                     c = next;
                 }
             }
@@ -685,7 +701,11 @@ pub fn builtin_range(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
     let end = args[1].to_long();
     let step = args.get(2).map_or(1i64, |v| {
         let s = v.to_long();
-        if s == 0 { 1 } else { s.abs() }
+        if s == 0 {
+            1
+        } else {
+            s.abs()
+        }
     });
 
     let mut result = ZendArray::new();
@@ -751,7 +771,11 @@ pub fn builtin_array_intersect(args: Vec<Zval>, lineno: u32) -> Result<Zval, Run
     for i in 1..args.len() {
         let arr = expect_array(&args, i, "array_intersect", lineno)?;
         let arr_ref = arr.borrow();
-        let vals: HashSet<String> = arr_ref.elements.iter().map(|(_, v)| v.to_string()).collect();
+        let vals: HashSet<String> = arr_ref
+            .elements
+            .iter()
+            .map(|(_, v)| v.to_string())
+            .collect();
         common = Some(match common {
             None => vals,
             Some(prev) => prev.intersection(&vals).cloned().collect(),
@@ -771,19 +795,29 @@ pub fn builtin_array_intersect(args: Vec<Zval>, lineno: u32) -> Result<Zval, Run
 /// sort($arr) - Sort array in place by values (ascending)
 pub fn builtin_sort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() {
-        return Err(RuntimeError { message: "sort() expects at least 1 parameter".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "sort() expects at least 1 parameter".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let arr = expect_array(&args, 0, "sort", lineno)?;
     let mut arr_ref = arr.borrow_mut();
-    arr_ref.elements.sort_by(|a, b| {
-        match (&a.1.value, &b.1.value) {
+    arr_ref
+        .elements
+        .sort_by(|a, b| match (&a.1.value, &b.1.value) {
             (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => a_n.cmp(b_n),
-            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => a_f.partial_cmp(b_f).unwrap_or(std::cmp::Ordering::Equal),
-            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => (*a_n as f64).partial_cmp(b_f).unwrap_or(std::cmp::Ordering::Equal),
-            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => a_f.partial_cmp(&(*b_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
+            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => {
+                a_f.partial_cmp(b_f).unwrap_or(std::cmp::Ordering::Equal)
+            }
+            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => (*a_n as f64)
+                .partial_cmp(b_f)
+                .unwrap_or(std::cmp::Ordering::Equal),
+            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => a_f
+                .partial_cmp(&(*b_n as f64))
+                .unwrap_or(std::cmp::Ordering::Equal),
             _ => a.1.to_string().cmp(&b.1.to_string()),
-        }
-    });
+        });
     // Reindex with 0..n
     for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
         elem.0 = ArrayKey::Long(i as i64);
@@ -795,19 +829,29 @@ pub fn builtin_sort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
 /// rsort($arr) - Sort array in place by values (descending)
 pub fn builtin_rsort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() {
-        return Err(RuntimeError { message: "rsort() expects at least 1 parameter".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "rsort() expects at least 1 parameter".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let arr = expect_array(&args, 0, "rsort", lineno)?;
     let mut arr_ref = arr.borrow_mut();
-    arr_ref.elements.sort_by(|a, b| {
-        match (&a.1.value, &b.1.value) {
+    arr_ref
+        .elements
+        .sort_by(|a, b| match (&a.1.value, &b.1.value) {
             (ZvalValue::Long(a_n), ZvalValue::Long(b_n)) => b_n.cmp(a_n),
-            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => b_f.partial_cmp(a_f).unwrap_or(std::cmp::Ordering::Equal),
-            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => b_f.partial_cmp(&(*a_n as f64)).unwrap_or(std::cmp::Ordering::Equal),
-            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => (*b_n as f64).partial_cmp(a_f).unwrap_or(std::cmp::Ordering::Equal),
+            (ZvalValue::Double(a_f), ZvalValue::Double(b_f)) => {
+                b_f.partial_cmp(a_f).unwrap_or(std::cmp::Ordering::Equal)
+            }
+            (ZvalValue::Long(a_n), ZvalValue::Double(b_f)) => b_f
+                .partial_cmp(&(*a_n as f64))
+                .unwrap_or(std::cmp::Ordering::Equal),
+            (ZvalValue::Double(a_f), ZvalValue::Long(b_n)) => (*b_n as f64)
+                .partial_cmp(a_f)
+                .unwrap_or(std::cmp::Ordering::Equal),
             _ => b.1.to_string().cmp(&a.1.to_string()),
-        }
-    });
+        });
     for (i, elem) in arr_ref.elements.iter_mut().enumerate() {
         elem.0 = ArrayKey::Long(i as i64);
     }
@@ -818,17 +862,19 @@ pub fn builtin_rsort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// ksort($arr) - Sort array by keys
 pub fn builtin_ksort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() {
-        return Err(RuntimeError { message: "ksort() expects at least 1 parameter".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "ksort() expects at least 1 parameter".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let arr = expect_array(&args, 0, "ksort", lineno)?;
     let mut arr_ref = arr.borrow_mut();
-    arr_ref.elements.sort_by(|a, b| {
-        match (&a.0, &b.0) {
-            (ArrayKey::Long(a_n), ArrayKey::Long(b_n)) => a_n.cmp(b_n),
-            (ArrayKey::String(a_s), ArrayKey::String(b_s)) => a_s.cmp(b_s),
-            (ArrayKey::Long(_), ArrayKey::String(_)) => std::cmp::Ordering::Less,
-            (ArrayKey::String(_), ArrayKey::Long(_)) => std::cmp::Ordering::Greater,
-        }
+    arr_ref.elements.sort_by(|a, b| match (&a.0, &b.0) {
+        (ArrayKey::Long(a_n), ArrayKey::Long(b_n)) => a_n.cmp(b_n),
+        (ArrayKey::String(a_s), ArrayKey::String(b_s)) => a_s.cmp(b_s),
+        (ArrayKey::Long(_), ArrayKey::String(_)) => std::cmp::Ordering::Less,
+        (ArrayKey::String(_), ArrayKey::Long(_)) => std::cmp::Ordering::Greater,
     });
     Ok(Zval::new_bool(true))
 }
@@ -836,7 +882,11 @@ pub fn builtin_ksort(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// array_splice(&$arr, $offset, $length?, $replacement?) - Remove/replace part of array
 pub fn builtin_array_splice(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() < 2 || args.len() > 4 {
-        return Err(RuntimeError { message: "array_splice() expects 2-4 parameters".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "array_splice() expects 2-4 parameters".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let arr = expect_array(&args, 0, "array_splice", lineno)?;
     let mut arr_ref = arr.borrow_mut();
@@ -866,9 +916,12 @@ pub fn builtin_array_splice(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtim
     if args.len() == 4 {
         if let ZvalValue::Array(repl) = &args[3].value {
             let repl_ref = repl.borrow();
-            let repl_elements: Vec<Zval> = repl_ref.elements.iter().map(|(_, v)| v.clone()).collect();
+            let repl_elements: Vec<Zval> =
+                repl_ref.elements.iter().map(|(_, v)| v.clone()).collect();
             for (i, val) in repl_elements.into_iter().enumerate() {
-                arr_ref.elements.insert(offset + i, (ArrayKey::Long(0), val));
+                arr_ref
+                    .elements
+                    .insert(offset + i, (ArrayKey::Long(0), val));
             }
         }
     }

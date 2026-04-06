@@ -112,7 +112,11 @@ impl RuntimeError {
 impl fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         if let Some(file) = &self.file {
-            write!(f, "Runtime error in {} at line {}: {}", file, self.line, self.message)
+            write!(
+                f,
+                "Runtime error in {} at line {}: {}",
+                file, self.line, self.message
+            )
         } else {
             write!(f, "Runtime error at line {}: {}", self.line, self.message)
         }

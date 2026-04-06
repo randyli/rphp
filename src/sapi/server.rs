@@ -1,18 +1,18 @@
 use axum::{
-    Router,
+    body::Body,
     extract::{Query, State},
-    http::{HeaderMap, Method, StatusCode, Uri, header},
+    http::{header, HeaderMap, Method, StatusCode, Uri},
     response::Response,
     routing::any,
-    body::Body,
+    Router,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::{WebContext, execute_web_with_extensions};
 use crate::ext::Extension;
 use crate::sapi::config::RphpConfig;
+use crate::{execute_web_with_extensions, WebContext};
 
 struct AppState {
     docroot: PathBuf,
@@ -37,7 +37,9 @@ pub async fn build_extensions_async(config: &RphpConfig) -> Vec<Arc<dyn Extensio
                     eprintln!("Error: mysql extension requires 'url' setting in rphp.toml");
                     std::process::exit(1);
                 });
-                let max_connections: u32 = ext_config.settings.get("max_connections")
+                let max_connections: u32 = ext_config
+                    .settings
+                    .get("max_connections")
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(10);
 
@@ -92,10 +94,12 @@ pub fn start_server(host: &str, port: u16, docroot: &str, config: RphpConfig) {
         eprintln!("Document root: {}", docroot.display());
         eprintln!("Press Ctrl+C to stop");
 
-        let listener = tokio::net::TcpListener::bind(&addr).await.unwrap_or_else(|e| {
-            eprintln!("Error: failed to bind to {}: {}", addr, e);
-            std::process::exit(1);
-        });
+        let listener = tokio::net::TcpListener::bind(&addr)
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("Error: failed to bind to {}: {}", addr, e);
+                std::process::exit(1);
+            });
         axum::serve(listener, app).await.unwrap();
     });
 }
@@ -139,16 +143,21 @@ async fn handle_request(
         return not_found();
     }
 
-    let extension = canonical
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let extension = canonical.extension().and_then(|e| e.to_str()).unwrap_or("");
 
     let start = std::time::Instant::now();
 
     let extensions = state.extensions.clone();
     let response = if extension == "php" {
-        handle_php(&canonical, &method, &headers, query_params, body, extensions).await
+        handle_php(
+            &canonical,
+            &method,
+            &headers,
+            query_params,
+            body,
+            extensions,
+        )
+        .await
     } else {
         serve_static(&canonical).await
     };
@@ -206,14 +215,24 @@ async fn handle_php(
     server.insert("REQUEST_METHOD".to_string(), method.to_string());
     server.insert(
         "REQUEST_URI".to_string(),
-        file_path.file_name().unwrap_or_default().to_string_lossy().to_string(),
+        file_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string(),
     );
     server.insert("SCRIPT_FILENAME".to_string(), file_path_str.clone());
-    server.insert("SERVER_SOFTWARE".to_string(), format!("RPHP/{}", env!("CARGO_PKG_VERSION")));
+    server.insert(
+        "SERVER_SOFTWARE".to_string(),
+        format!("RPHP/{}", env!("CARGO_PKG_VERSION")),
+    );
     if let Some(host_val) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) {
         server.insert("HTTP_HOST".to_string(), host_val.to_string());
     }
-    if let Some(ua) = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()) {
+    if let Some(ua) = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+    {
         server.insert("HTTP_USER_AGENT".to_string(), ua.to_string());
     }
 

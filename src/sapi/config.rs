@@ -40,7 +40,8 @@ impl RphpConfig {
     }
 
     fn parse(content: &str) -> Result<Self, String> {
-        let table: toml::Table = content.parse::<toml::Table>()
+        let table: toml::Table = content
+            .parse::<toml::Table>()
             .map_err(|e| format!("TOML parse error: {}", e))?;
 
         let mut extensions = HashMap::new();

@@ -1,7 +1,7 @@
 use crate::error::RuntimeError;
-use crate::zend::types::{Zval, ZvalValue, ZendArray, ArrayKey};
-use std::rc::Rc;
+use crate::zend::types::{ArrayKey, ZendArray, Zval, ZvalValue};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// Convert a Zval to serde_json::Value
 fn zval_to_json(zval: &Zval) -> serde_json::Value {
@@ -20,12 +20,16 @@ fn zval_to_json(zval: &Zval) -> serde_json::Value {
         ZvalValue::Array(arr) => {
             let arr_ref = arr.borrow();
             // Check if it's a sequential numeric array (0, 1, 2, ...) or associative
-            let is_sequential = arr_ref.elements.iter().enumerate().all(|(i, (k, _))| {
-                matches!(k, ArrayKey::Long(n) if *n == i as i64)
-            });
+            let is_sequential = arr_ref
+                .elements
+                .iter()
+                .enumerate()
+                .all(|(i, (k, _))| matches!(k, ArrayKey::Long(n) if *n == i as i64));
 
             if is_sequential {
-                let items: Vec<serde_json::Value> = arr_ref.elements.iter()
+                let items: Vec<serde_json::Value> = arr_ref
+                    .elements
+                    .iter()
                     .map(|(_, v)| zval_to_json(v))
                     .collect();
                 serde_json::Value::Array(items)

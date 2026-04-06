@@ -1,6 +1,6 @@
+use rphp::zend::compiler::Compiler;
 use rphp::zend::lexer::Lexer;
 use rphp::zend::parser::Parser;
-use rphp::zend::compiler::Compiler;
 
 fn main() {
     let source = r#"<?php
@@ -18,10 +18,10 @@ $p->greet();
 
     let mut lexer = Lexer::new(source);
     let tokens = lexer.tokenize().unwrap();
-    
+
     let mut parser = Parser::new(tokens);
     let program = parser.parse().unwrap();
-    
+
     let mut compiler = Compiler::new();
     let script = compiler.compile(&program).unwrap();
 

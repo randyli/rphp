@@ -1,7 +1,7 @@
 use crate::error::RuntimeError;
-use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
-use std::rc::Rc;
+use crate::zend::types::{ArrayKey, ZendArray, Zval, ZvalValue};
 use std::cell::RefCell;
+use std::rc::Rc;
 
 /// strlen() - Returns string length
 pub fn builtin_strlen(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
@@ -32,7 +32,11 @@ pub fn builtin_substr(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
     // Handle negative offset: count from end
     let start = if raw_start < 0 {
         let from_end = (-raw_start) as usize;
-        if from_end > char_count { 0 } else { char_count - from_end }
+        if from_end > char_count {
+            0
+        } else {
+            char_count - from_end
+        }
     } else {
         raw_start as usize
     };
@@ -46,7 +50,10 @@ pub fn builtin_substr(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
                 String::new()
             } else {
                 let end = char_count - end_omit;
-                s.chars().skip(start).take(end.saturating_sub(start)).collect()
+                s.chars()
+                    .skip(start)
+                    .take(end.saturating_sub(start))
+                    .collect()
             }
         } else {
             s.chars().skip(start).take(raw_length as usize).collect()
@@ -160,7 +167,10 @@ pub fn builtin_strpos(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError
     };
 
     // Use char-based offset to avoid UTF-8 boundary panics
-    let byte_offset: usize = haystack.char_indices().nth(offset).map_or(haystack.len(), |(i, _)| i);
+    let byte_offset: usize = haystack
+        .char_indices()
+        .nth(offset)
+        .map_or(haystack.len(), |(i, _)| i);
 
     if byte_offset > haystack.len() {
         return Ok(Zval::new_bool(false));
@@ -213,28 +223,21 @@ pub fn builtin_md5(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
 fn md5_hash(input: &[u8]) -> String {
     // Constants
     const S: [u32; 64] = [
-        7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,  7, 12, 17, 22,
-        5,  9, 14, 20,  5,  9, 14, 20,  5,  9, 14, 20,  5,  9, 14, 20,
-        4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,  4, 11, 16, 23,
-        6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21,  6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
     const K: [u32; 64] = [
-        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
-        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
-        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
-        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
-        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
-        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
-        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
-        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
-        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
-        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
-        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
-        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
-        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
-        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
-        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
-        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613,
+        0xfd469501, 0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193,
+        0xa679438e, 0x49b40821, 0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d,
+        0x02441453, 0xd8a1e681, 0xe7d3fbc8, 0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a, 0xfffa3942, 0x8771f681, 0x6d9d6122,
+        0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70, 0x289b7ec6, 0xeaa127fa,
+        0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665, 0xf4292244,
+        0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb,
+        0xeb86d391,
     ];
 
     let mut a0: u32 = 0x67452301;
@@ -334,10 +337,22 @@ pub fn builtin_sprintf(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
         let pad_char;
         loop {
             match chars.peek() {
-                Some('-') => { left_align = true; chars.next(); }
-                Some('+') => { plus_sign = true; chars.next(); }
-                Some(' ') => { space_sign = true; chars.next(); }
-                Some('0') => { zero_pad = true; chars.next(); }
+                Some('-') => {
+                    left_align = true;
+                    chars.next();
+                }
+                Some('+') => {
+                    plus_sign = true;
+                    chars.next();
+                }
+                Some(' ') => {
+                    space_sign = true;
+                    chars.next();
+                }
+                Some('0') => {
+                    zero_pad = true;
+                    chars.next();
+                }
                 _ => break,
             }
         }
@@ -373,7 +388,10 @@ pub fn builtin_sprintf(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
         // Type specifier
         let type_char = match chars.next() {
             Some(ch) => ch,
-            None => { result.push('%'); break; }
+            None => {
+                result.push('%');
+                break;
+            }
         };
 
         if arg_idx >= args.len() {
@@ -397,18 +415,26 @@ pub fn builtin_sprintf(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
             'd' => {
                 let val = args[arg_idx].to_long();
                 arg_idx += 1;
-                let prefix = if val >= 0 && plus_sign { "+".to_string() }
-                    else if val >= 0 && space_sign { " ".to_string() }
-                    else { String::new() };
+                let prefix = if val >= 0 && plus_sign {
+                    "+".to_string()
+                } else if val >= 0 && space_sign {
+                    " ".to_string()
+                } else {
+                    String::new()
+                };
                 format!("{}{}", prefix, val)
             }
             'f' => {
                 let val = args[arg_idx].to_double();
                 arg_idx += 1;
                 let prec = precision.unwrap_or(6);
-                let prefix = if val >= 0.0 && plus_sign { "+".to_string() }
-                    else if val >= 0.0 && space_sign { " ".to_string() }
-                    else { String::new() };
+                let prefix = if val >= 0.0 && plus_sign {
+                    "+".to_string()
+                } else if val >= 0.0 && space_sign {
+                    " ".to_string()
+                } else {
+                    String::new()
+                };
                 format!("{}{:.prec$}", prefix, val, prec = prec)
             }
             'x' => {
@@ -456,9 +482,13 @@ pub fn builtin_sprintf(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
             let pad_needed = width - formatted.len();
             if left_align {
                 result.push_str(&formatted);
-                for _ in 0..pad_needed { result.push(' '); }
+                for _ in 0..pad_needed {
+                    result.push(' ');
+                }
             } else {
-                for _ in 0..pad_needed { result.push(pad_char); }
+                for _ in 0..pad_needed {
+                    result.push(pad_char);
+                }
                 result.push_str(&formatted);
             }
         } else {
@@ -484,21 +514,29 @@ pub fn builtin_implode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
     match &args[1].value {
         ZvalValue::Array(arr) => {
             let arr_ref = arr.borrow();
-            let parts: Vec<String> = arr_ref.elements.iter().map(|(_, val)| val.to_string()).collect();
+            let parts: Vec<String> = arr_ref
+                .elements
+                .iter()
+                .map(|(_, val)| val.to_string())
+                .collect();
             Ok(Zval::new_string(parts.join(&glue)))
         }
         _ => Err(RuntimeError {
             message: "implode() expects parameter 2 to be array".to_string(),
             line: lineno,
             file: None,
-        })
+        }),
     }
 }
 
 /// str_contains($haystack, $needle) - Check if string contains substring (PHP 8.0)
 pub fn builtin_str_contains(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError { message: "str_contains() expects exactly 2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_contains() expects exactly 2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let haystack = args[0].to_string();
     let needle = args[1].to_string();
@@ -508,23 +546,39 @@ pub fn builtin_str_contains(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtim
 /// str_starts_with($haystack, $prefix) - Check if string starts with prefix (PHP 8.0)
 pub fn builtin_str_starts_with(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError { message: "str_starts_with() expects exactly 2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_starts_with() expects exactly 2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
-    Ok(Zval::new_bool(args[0].to_string().starts_with(&args[1].to_string())))
+    Ok(Zval::new_bool(
+        args[0].to_string().starts_with(&args[1].to_string()),
+    ))
 }
 
 /// str_ends_with($haystack, $suffix) - Check if string ends with suffix (PHP 8.0)
 pub fn builtin_str_ends_with(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError { message: "str_ends_with() expects exactly 2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_ends_with() expects exactly 2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
-    Ok(Zval::new_bool(args[0].to_string().ends_with(&args[1].to_string())))
+    Ok(Zval::new_bool(
+        args[0].to_string().ends_with(&args[1].to_string()),
+    ))
 }
 
 /// str_repeat($str, $times) - Repeat a string
 pub fn builtin_str_repeat(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError { message: "str_repeat() expects exactly 2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_repeat() expects exactly 2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let times = args[1].to_long().max(0) as usize;
@@ -534,7 +588,11 @@ pub fn builtin_str_repeat(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
 /// str_pad($str, $length, $pad_string?, $pad_type?) - Pad a string to a certain length
 pub fn builtin_str_pad(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() < 2 || args.len() > 4 {
-        return Err(RuntimeError { message: "str_pad() expects 2-4 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_pad() expects 2-4 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let input = args[0].to_string();
     let length = args[1].to_long() as usize;
@@ -550,7 +608,8 @@ pub fn builtin_str_pad(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
 
     let result = match pad_type {
         0 => format!("{}{}", padding, input), // STR_PAD_LEFT
-        2 => { // STR_PAD_BOTH
+        2 => {
+            // STR_PAD_BOTH
             let left = pad_needed / 2;
             let right = pad_needed - left;
             let left_pad: String = pad_str.chars().cycle().take(left).collect();
@@ -565,7 +624,11 @@ pub fn builtin_str_pad(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
 /// str_split($str, $length?) - Convert string to array
 pub fn builtin_str_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 2 {
-        return Err(RuntimeError { message: "str_split() expects 1-2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_split() expects 1-2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let chunk_len = args.get(1).map_or(1usize, |v| v.to_long().max(1) as usize);
@@ -590,7 +653,11 @@ pub fn builtin_str_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeEr
 /// ucfirst($str) - Make first character uppercase
 pub fn builtin_ucfirst(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "ucfirst() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "ucfirst() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let mut chars = s.chars();
@@ -604,7 +671,11 @@ pub fn builtin_ucfirst(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
 /// lcfirst($str) - Make first character lowercase
 pub fn builtin_lcfirst(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "lcfirst() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "lcfirst() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let mut chars = s.chars();
@@ -618,12 +689,19 @@ pub fn builtin_lcfirst(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErro
 /// ltrim($str, $chars?) - Strip whitespace from beginning
 pub fn builtin_ltrim(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 2 {
-        return Err(RuntimeError { message: "ltrim() expects 1-2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "ltrim() expects 1-2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     if args.len() == 2 {
         let chars: Vec<char> = args[1].to_string().chars().collect();
-        Ok(Zval::new_string(s.trim_start_matches(|c: char| chars.contains(&c)).to_string()))
+        Ok(Zval::new_string(
+            s.trim_start_matches(|c: char| chars.contains(&c))
+                .to_string(),
+        ))
     } else {
         Ok(Zval::new_string(s.trim_start().to_string()))
     }
@@ -632,12 +710,18 @@ pub fn builtin_ltrim(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// rtrim($str, $chars?) - Strip whitespace from end
 pub fn builtin_rtrim(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 2 {
-        return Err(RuntimeError { message: "rtrim() expects 1-2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "rtrim() expects 1-2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     if args.len() == 2 {
         let chars: Vec<char> = args[1].to_string().chars().collect();
-        Ok(Zval::new_string(s.trim_end_matches(|c: char| chars.contains(&c)).to_string()))
+        Ok(Zval::new_string(
+            s.trim_end_matches(|c: char| chars.contains(&c)).to_string(),
+        ))
     } else {
         Ok(Zval::new_string(s.trim_end().to_string()))
     }
@@ -646,7 +730,11 @@ pub fn builtin_rtrim(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// nl2br($str) - Insert HTML line breaks before newlines
 pub fn builtin_nl2br(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "nl2br() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "nl2br() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     Ok(Zval::new_string(s.replace('\n', "<br />\n")))
@@ -655,7 +743,11 @@ pub fn builtin_nl2br(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// number_format($num, $decimals?, $dec_point?, $thousands_sep?) - Format a number
 pub fn builtin_number_format(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 4 {
-        return Err(RuntimeError { message: "number_format() expects 1-4 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "number_format() expects 1-4 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let num = args[0].to_double();
     let decimals = args.get(1).map_or(0i64, |v| v.to_long()) as usize;
@@ -684,7 +776,12 @@ pub fn builtin_number_format(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
     if decimals > 0 {
         let frac = if parts.len() > 1 { parts[1] } else { "" };
         let frac_padded = format!("{:0<width$}", frac, width = decimals);
-        Ok(Zval::new_string(format!("{}{}{}", with_sep, dec_point, &frac_padded[..decimals])))
+        Ok(Zval::new_string(format!(
+            "{}{}{}",
+            with_sep,
+            dec_point,
+            &frac_padded[..decimals]
+        )))
     } else {
         Ok(Zval::new_string(with_sep))
     }
@@ -693,7 +790,11 @@ pub fn builtin_number_format(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
 /// substr_count($haystack, $needle) - Count occurrences of substring
 pub fn builtin_substr_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 2 {
-        return Err(RuntimeError { message: "substr_count() expects exactly 2 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "substr_count() expects exactly 2 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let haystack = args[0].to_string();
     let needle = args[1].to_string();
@@ -706,7 +807,11 @@ pub fn builtin_substr_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtim
 /// str_word_count($str) - Count words in a string
 pub fn builtin_str_word_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "str_word_count() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "str_word_count() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     Ok(Zval::new_long(s.split_whitespace().count() as i64))
@@ -715,7 +820,11 @@ pub fn builtin_str_word_count(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runt
 /// chunk_split($str, $chunklen?, $end?) - Split string into chunks with separator
 pub fn builtin_chunk_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 3 {
-        return Err(RuntimeError { message: "chunk_split() expects 1-3 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "chunk_split() expects 1-3 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let chunklen = args.get(1).map_or(76usize, |v| v.to_long().max(1) as usize);
@@ -734,7 +843,11 @@ pub fn builtin_chunk_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtime
 /// wordwrap($str, $width?, $break?, $cut_long_words?) - Wrap string at specified width
 pub fn builtin_wordwrap(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 4 {
-        return Err(RuntimeError { message: "wordwrap() expects 1-4 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "wordwrap() expects 1-4 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let width = args.get(1).map_or(75usize, |v| v.to_long().max(1) as usize);
@@ -773,7 +886,11 @@ pub fn builtin_wordwrap(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeErr
 /// ord($char) - Return ASCII value of character
 pub fn builtin_ord(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "ord() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "ord() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let code = s.bytes().next().unwrap_or(0);
@@ -783,7 +900,11 @@ pub fn builtin_ord(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
 /// chr($code) - Return character from ASCII value
 pub fn builtin_chr(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "chr() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "chr() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let code = (args[0].to_long() & 0xFF) as u8;
     Ok(Zval::new_string((code as char).to_string()))
@@ -792,7 +913,11 @@ pub fn builtin_chr(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
 /// crc32($str) - Calculates CRC32 checksum
 pub fn builtin_crc32(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "crc32() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "crc32() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let mut crc: u32 = 0xFFFFFFFF;
@@ -813,7 +938,11 @@ pub fn builtin_crc32(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError>
 /// sha1($str) - Calculate SHA-1 hash
 pub fn builtin_sha1(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "sha1() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "sha1() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let data = args[0].to_string().into_bytes();
 
@@ -835,10 +964,15 @@ pub fn builtin_sha1(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
     for chunk in msg.chunks(64) {
         let mut w = [0u32; 80];
         for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[i*4], chunk[i*4+1], chunk[i*4+2], chunk[i*4+3]]);
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
         }
         for i in 16..80 {
-            w[i] = (w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16]).rotate_left(1);
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
         }
 
         let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
@@ -849,7 +983,12 @@ pub fn builtin_sha1(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
                 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDCu32),
                 _ => (b ^ c ^ d, 0xCA62C1D6u32),
             };
-            let temp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(w[i]);
             e = d;
             d = c;
             c = b.rotate_left(30);
@@ -863,13 +1002,20 @@ pub fn builtin_sha1(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> 
         h4 = h4.wrapping_add(e);
     }
 
-    Ok(Zval::new_string(format!("{:08x}{:08x}{:08x}{:08x}{:08x}", h0, h1, h2, h3, h4)))
+    Ok(Zval::new_string(format!(
+        "{:08x}{:08x}{:08x}{:08x}{:08x}",
+        h0, h1, h2, h3, h4
+    )))
 }
 
 /// base64_encode($str) - Encode data with MIME base64
 pub fn builtin_base64_encode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "base64_encode() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "base64_encode() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let data = args[0].to_string().into_bytes();
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -898,7 +1044,11 @@ pub fn builtin_base64_encode(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
 /// base64_decode($str) - Decode MIME base64 data
 pub fn builtin_base64_decode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "base64_decode() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "base64_decode() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let input = args[0].to_string();
     let decode_char = |c: u8| -> Option<u8> {
@@ -912,7 +1062,10 @@ pub fn builtin_base64_decode(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
         }
     };
 
-    let filtered: Vec<u8> = input.bytes().filter(|&b| b != b'=' && b != b'\n' && b != b'\r' && b != b' ').collect();
+    let filtered: Vec<u8> = input
+        .bytes()
+        .filter(|&b| b != b'=' && b != b'\n' && b != b'\r' && b != b' ')
+        .collect();
     let mut result = Vec::new();
     for chunk in filtered.chunks(4) {
         let vals: Vec<u8> = chunk.iter().filter_map(|&b| decode_char(b)).collect();
@@ -926,13 +1079,19 @@ pub fn builtin_base64_decode(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runti
             result.push((vals[2] << 6) | vals[3]);
         }
     }
-    Ok(Zval::new_string(String::from_utf8_lossy(&result).to_string()))
+    Ok(Zval::new_string(
+        String::from_utf8_lossy(&result).to_string(),
+    ))
 }
 
 /// urlencode($str) - URL-encode string
 pub fn builtin_urlencode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "urlencode() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "urlencode() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let s = args[0].to_string();
     let mut result = String::new();
@@ -951,7 +1110,11 @@ pub fn builtin_urlencode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeEr
 /// urldecode($str) - Decode URL-encoded string
 pub fn builtin_urldecode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 1 {
-        return Err(RuntimeError { message: "urldecode() expects exactly 1 argument".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "urldecode() expects exactly 1 argument".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let input = args[0].to_string().replace('+', " ");
     let mut bytes = Vec::with_capacity(input.len());
@@ -969,5 +1132,7 @@ pub fn builtin_urldecode(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeEr
             bytes.extend_from_slice(c.to_string().as_bytes());
         }
     }
-    Ok(Zval::new_string(String::from_utf8(bytes).unwrap_or_default()))
+    Ok(Zval::new_string(
+        String::from_utf8(bytes).unwrap_or_default(),
+    ))
 }

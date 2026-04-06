@@ -34,73 +34,77 @@ pub enum TokenType {
     Protected,
     Static,
     Self_,
-    Abstract,     // abstract keyword
-    Interface,    // interface keyword
-    Implements,   // implements keyword
-    Try,          // try keyword
-    Catch,        // catch keyword
-    Finally,      // finally keyword
-    Throw,        // throw keyword
-    Fn,           // fn (arrow function keyword)
-    Use,          // use (closure variable capture)
-    Trait,        // trait keyword
-    Include,      // include
-    IncludeOnce,  // include_once
-    Require,      // require
-    RequireOnce,  // require_once
-    Namespace,    // namespace keyword
-    Backslash,    // \ namespace separator
-    Switch,       // switch keyword
-    Case,         // case keyword
-    Default,      // default keyword
-    Do,           // do keyword
-    Instanceof,   // instanceof keyword
-    Const,        // const keyword
-    Global,       // global keyword
+    Abstract,    // abstract keyword
+    Interface,   // interface keyword
+    Implements,  // implements keyword
+    Try,         // try keyword
+    Catch,       // catch keyword
+    Finally,     // finally keyword
+    Throw,       // throw keyword
+    Fn,          // fn (arrow function keyword)
+    Use,         // use (closure variable capture)
+    Trait,       // trait keyword
+    Include,     // include
+    IncludeOnce, // include_once
+    Require,     // require
+    RequireOnce, // require_once
+    Namespace,   // namespace keyword
+    Backslash,   // \ namespace separator
+    Switch,      // switch keyword
+    Case,        // case keyword
+    Default,     // default keyword
+    Do,          // do keyword
+    Instanceof,  // instanceof keyword
+    Const,       // const keyword
+    Global,      // global keyword
+    Match,       // match keyword (PHP 8)
+    Enum,        // enum keyword (PHP 8.1)
+    Readonly,    // readonly keyword (PHP 8.1)
+    Attribute,   // #[Attribute] keyword (PHP 8)
 
     // Type keywords
     Int,
     Float,
-    String_,  // String is a token variant name, use String_ for the keyword
+    String_, // String is a token variant name, use String_ for the keyword
     Bool,
-    Array_,   // Array is a common type name, use Array_ to avoid confusion
+    Array_, // Array is a common type name, use Array_ to avoid confusion
     Object,
     Void,
     Mixed,
-    Pipe,     // | for union types
+    Pipe, // | for union types
 
     // Operators
-    Plus,            // +
-    Minus,           // -
-    Mul,             // *
-    Div,             // /
-    Mod,             // %
-    Assign,          // =
-    Eq,              // ==
-    NotEq,           // !=
-    Identical,       // ===
-    NotIdentical,    // !==
-    Lt,              // <
-    Gt,              // >
-    Le,              // <=
-    Ge,              // >=
-    And,             // &&
-    Or,              // ||
-    Not,             // !
-    Concat,          // .
-    DoubleArrow,     // =>
-    ObjectOperator,  // ->
-    DoubleColon,     // ::
-    Inc,             // ++
-    Dec,             // --
-    PlusAssign,      // +=
-    MinusAssign,     // -=
-    MulAssign,       // *=
-    DivAssign,       // /=
-    ModAssign,       // %=
-    ConcatAssign,    // .=
-    NullCoalesce,    // ??
-    Spaceship,       // <=>
+    Plus,           // +
+    Minus,          // -
+    Mul,            // *
+    Div,            // /
+    Mod,            // %
+    Assign,         // =
+    Eq,             // ==
+    NotEq,          // !=
+    Identical,      // ===
+    NotIdentical,   // !==
+    Lt,             // <
+    Gt,             // >
+    Le,             // <=
+    Ge,             // >=
+    And,            // &&
+    Or,             // ||
+    Not,            // !
+    Concat,         // .
+    DoubleArrow,    // =>
+    ObjectOperator, // ->
+    DoubleColon,    // ::
+    Inc,            // ++
+    Dec,            // --
+    PlusAssign,     // +=
+    MinusAssign,    // -=
+    MulAssign,      // *=
+    DivAssign,      // /=
+    ModAssign,      // %=
+    ConcatAssign,   // .=
+    NullCoalesce,   // ??
+    Spaceship,      // <=>
 
     // Special symbols
     OpenParen,    // (
@@ -120,8 +124,8 @@ pub enum TokenType {
     Variable(String), // $varname
 
     // Other
-    PhpOpen,  // <?php
-    PhpClose, // ?>
+    PhpOpen,            // <?php
+    PhpClose,           // ?>
     InlineHtml(String), // Raw HTML content between ?> and <?php
     Eof,
 }

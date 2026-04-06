@@ -1,5 +1,5 @@
 use crate::error::RuntimeError;
-use crate::zend::types::{Zval, ZvalValue, ArrayKey, ZendArray};
+use crate::zend::types::{ArrayKey, ZendArray, Zval, ZvalValue};
 
 /// Parse a PHP-style regex pattern like "/pattern/flags" into (pattern, flags)
 fn parse_php_regex(pattern: &str) -> Result<(String, String), String> {
@@ -8,7 +8,10 @@ fn parse_php_regex(pattern: &str) -> Result<(String, String), String> {
     }
     let delimiter = pattern.chars().next().unwrap();
     if delimiter.is_alphanumeric() || delimiter == '\\' {
-        return Err(format!("Delimiter must not be alphanumeric or backslash, got '{}'", delimiter));
+        return Err(format!(
+            "Delimiter must not be alphanumeric or backslash, got '{}'",
+            delimiter
+        ));
     }
     let closing = match delimiter {
         '(' => ')',
@@ -41,11 +44,11 @@ fn build_regex(body: &str, flags: &str) -> Result<regex::Regex, String> {
         for f in flags.chars() {
             match f {
                 'i' => regex_str.push('i'),
-                's' => regex_str.push('s'),  // dotall
-                'm' => regex_str.push('m'),  // multiline
-                'x' => regex_str.push('x'),  // extended
-                'U' => {} // ungreedy - not supported by Rust regex crate, ignored
-                _ => {} // ignore unknown flags
+                's' => regex_str.push('s'), // dotall
+                'm' => regex_str.push('m'), // multiline
+                'x' => regex_str.push('x'), // extended
+                'U' => {}                   // ungreedy - not supported by Rust regex crate, ignored
+                _ => {}                     // ignore unknown flags
             }
         }
         regex_str.push(')');
@@ -62,17 +65,25 @@ fn build_regex(body: &str, flags: &str) -> Result<regex::Regex, String> {
 /// and still returns int 1/0.
 pub fn builtin_preg_match(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() < 2 || args.len() > 3 {
-        return Err(RuntimeError { message: "preg_match() expects 2-3 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "preg_match() expects 2-3 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let pattern_str = args[0].to_string();
     let subject = args[1].to_string();
 
     let (body, flags) = parse_php_regex(&pattern_str).map_err(|e| RuntimeError {
-        message: format!("preg_match(): {}", e), line: lineno, file: None,
+        message: format!("preg_match(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let re = build_regex(&body, &flags).map_err(|e| RuntimeError {
-        message: format!("preg_match(): {}", e), line: lineno, file: None,
+        message: format!("preg_match(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     match re.captures(&subject) {
@@ -111,17 +122,25 @@ pub fn builtin_preg_match(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeE
 /// preg_match_all($pattern, $subject, &$matches?) - Perform a global regular expression match
 pub fn builtin_preg_match_all(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() < 2 || args.len() > 3 {
-        return Err(RuntimeError { message: "preg_match_all() expects 2-3 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "preg_match_all() expects 2-3 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let pattern_str = args[0].to_string();
     let subject = args[1].to_string();
 
     let (body, flags) = parse_php_regex(&pattern_str).map_err(|e| RuntimeError {
-        message: format!("preg_match_all(): {}", e), line: lineno, file: None,
+        message: format!("preg_match_all(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let re = build_regex(&body, &flags).map_err(|e| RuntimeError {
-        message: format!("preg_match_all(): {}", e), line: lineno, file: None,
+        message: format!("preg_match_all(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let all_caps: Vec<regex::Captures> = re.captures_iter(&subject).collect();
@@ -157,18 +176,26 @@ pub fn builtin_preg_match_all(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runt
 /// preg_replace($pattern, $replacement, $subject) - Perform a regular expression search and replace
 pub fn builtin_preg_replace(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.len() != 3 {
-        return Err(RuntimeError { message: "preg_replace() expects exactly 3 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "preg_replace() expects exactly 3 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let pattern_str = args[0].to_string();
     let replacement = args[1].to_string();
     let subject = args[2].to_string();
 
     let (body, flags) = parse_php_regex(&pattern_str).map_err(|e| RuntimeError {
-        message: format!("preg_replace(): {}", e), line: lineno, file: None,
+        message: format!("preg_replace(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let re = build_regex(&body, &flags).map_err(|e| RuntimeError {
-        message: format!("preg_replace(): {}", e), line: lineno, file: None,
+        message: format!("preg_replace(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     // Convert PHP-style backreferences ($1, $2, \\1, \\2) to Rust regex style ($1, $2)
@@ -191,18 +218,26 @@ pub fn builtin_preg_replace(args: Vec<Zval>, lineno: u32) -> Result<Zval, Runtim
 /// preg_split($pattern, $subject, $limit?) - Split string by a regular expression
 pub fn builtin_preg_split(args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
     if args.is_empty() || args.len() > 3 {
-        return Err(RuntimeError { message: "preg_split() expects 2-3 arguments".to_string(), line: lineno, file: None });
+        return Err(RuntimeError {
+            message: "preg_split() expects 2-3 arguments".to_string(),
+            line: lineno,
+            file: None,
+        });
     }
     let pattern_str = args[0].to_string();
     let subject = args[1].to_string();
     let limit = args.get(2).map_or(-1i64, |v| v.to_long());
 
     let (body, flags) = parse_php_regex(&pattern_str).map_err(|e| RuntimeError {
-        message: format!("preg_split(): {}", e), line: lineno, file: None,
+        message: format!("preg_split(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let re = build_regex(&body, &flags).map_err(|e| RuntimeError {
-        message: format!("preg_split(): {}", e), line: lineno, file: None,
+        message: format!("preg_split(): {}", e),
+        line: lineno,
+        file: None,
     })?;
 
     let mut result = ZendArray::new();

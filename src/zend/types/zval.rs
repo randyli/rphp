@@ -1,22 +1,22 @@
-use std::rc::Rc;
+use crate::zend::compiler::opcode::Instruction;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use crate::zend::compiler::opcode::Instruction;
+use std::rc::Rc;
 
 /// PHP value type tag
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ZvalType {
-    Undef,      // Undefined
-    Null,       // null
-    Bool,       // boolean
-    Long,       // integer
-    Double,     // float
-    String,     // string
-    Array,      // array
-    Object,     // object
-    Resource,   // resource
-    Reference,  // reference
-    Closure,    // closure/anonymous function
+    Undef,     // Undefined
+    Null,      // null
+    Bool,      // boolean
+    Long,      // integer
+    Double,    // float
+    String,    // string
+    Array,     // array
+    Object,    // object
+    Resource,  // resource
+    Reference, // reference
+    Closure,   // closure/anonymous function
 }
 
 /// Zval value part
@@ -41,7 +41,7 @@ pub struct ClosureValue {
     pub params: Vec<String>,
     pub instructions: Vec<Instruction>,
     pub constants: Vec<Zval>,
-    pub captured_vars: HashMap<String, Zval>,  // captured values from use()
+    pub captured_vars: HashMap<String, Zval>, // captured values from use()
 }
 
 /// Main Zval structure
@@ -101,10 +101,7 @@ impl Zval {
 
     pub fn new_string(val: String) -> Self {
         Zval {
-            value: ZvalValue::String(Rc::new(RefCell::new(super::ZendString {
-                val,
-                hash: None,
-            }))),
+            value: ZvalValue::String(Rc::new(RefCell::new(super::ZendString { val, hash: None }))),
             type_info: ZvalType::String,
             refcount: 1,
             is_ref: false,
@@ -182,12 +179,16 @@ impl Zval {
     pub fn to_long(&self) -> i64 {
         match &self.value {
             ZvalValue::Undef | ZvalValue::Null => 0,
-            ZvalValue::Bool(b) => if *b { 1 } else { 0 },
+            ZvalValue::Bool(b) => {
+                if *b {
+                    1
+                } else {
+                    0
+                }
+            }
             ZvalValue::Long(l) => *l,
             ZvalValue::Double(d) => *d as i64,
-            ZvalValue::String(s) => {
-                s.borrow().val.parse::<i64>().unwrap_or(0)
-            }
+            ZvalValue::String(s) => s.borrow().val.parse::<i64>().unwrap_or(0),
             _ => 1,
         }
     }
@@ -196,12 +197,16 @@ impl Zval {
     pub fn to_double(&self) -> f64 {
         match &self.value {
             ZvalValue::Undef | ZvalValue::Null => 0.0,
-            ZvalValue::Bool(b) => if *b { 1.0 } else { 0.0 },
+            ZvalValue::Bool(b) => {
+                if *b {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
             ZvalValue::Long(l) => *l as f64,
             ZvalValue::Double(d) => *d,
-            ZvalValue::String(s) => {
-                s.borrow().val.parse::<f64>().unwrap_or(0.0)
-            }
+            ZvalValue::String(s) => s.borrow().val.parse::<f64>().unwrap_or(0.0),
             _ => 1.0,
         }
     }
@@ -211,7 +216,13 @@ impl Zval {
         match &self.value {
             ZvalValue::Undef => String::new(),
             ZvalValue::Null => String::new(),
-            ZvalValue::Bool(b) => if *b { "1".to_string() } else { String::new() },
+            ZvalValue::Bool(b) => {
+                if *b {
+                    "1".to_string()
+                } else {
+                    String::new()
+                }
+            }
             ZvalValue::Long(l) => l.to_string(),
             ZvalValue::Double(d) => d.to_string(),
             ZvalValue::String(s) => s.borrow().val.clone(),

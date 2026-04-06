@@ -2,19 +2,19 @@ use crate::error::RuntimeError;
 use crate::zend::types::Zval;
 
 mod arrays;
-mod strings;
-mod math;
-mod json;
-mod regex;
 mod files;
+mod json;
+mod math;
+mod regex;
+mod strings;
 mod types;
 
 pub use arrays::*;
-pub use strings::*;
-pub use math::*;
-pub use json::*;
-pub use regex::*;
 pub use files::*;
+pub use json::*;
+pub use math::*;
+pub use regex::*;
+pub use strings::*;
 pub use types::*;
 
 /// Call a builtin function by name (pure functions only - no callbacks)
@@ -164,4 +164,3 @@ pub fn call_builtin(
         _ => Ok(None), // Not a builtin function or requires callback support
     }
 }
-

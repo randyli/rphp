@@ -1,12 +1,12 @@
 // MySQL extension — provides db_query, db_execute, db_last_insert_id, db_row_count
 
-use std::cell::RefCell;
-use sqlx::{MySqlPool, Row, Column};
 use sqlx::mysql::{MySqlPoolOptions, MySqlRow};
+use sqlx::{Column, MySqlPool, Row};
+use std::cell::RefCell;
 
 use crate::error::RuntimeError;
 use crate::ext::Extension;
-use crate::zend::types::{Zval, ZvalValue, ZendArray, ArrayKey, ZvalType};
+use crate::zend::types::{ArrayKey, ZendArray, Zval, ZvalType, ZvalValue};
 use std::rc::Rc;
 
 pub struct MySqlExtension {
@@ -35,7 +35,12 @@ impl Extension for MySqlExtension {
     }
 
     fn functions(&self) -> Vec<&str> {
-        vec!["db_query", "db_execute", "db_last_insert_id", "db_row_count"]
+        vec![
+            "db_query",
+            "db_execute",
+            "db_last_insert_id",
+            "db_row_count",
+        ]
     }
 
     fn call(
@@ -81,16 +86,15 @@ impl MySqlExtension {
         };
 
         let pool = self.pool.clone();
-        let rows: Vec<MySqlRow> = handle.block_on(async {
-            let mut query = sqlx::query(&sql);
-            for p in &params {
-                query = bind_param(query, p);
-            }
-            query.fetch_all(&pool).await
-        }).map_err(|e| RuntimeError::new(
-            format!("db_query() error: {}", e),
-            lineno,
-        ))?;
+        let rows: Vec<MySqlRow> = handle
+            .block_on(async {
+                let mut query = sqlx::query(&sql);
+                for p in &params {
+                    query = bind_param(query, p);
+                }
+                query.fetch_all(&pool).await
+            })
+            .map_err(|e| RuntimeError::new(format!("db_query() error: {}", e), lineno))?;
 
         // Convert rows to PHP array of associative arrays
         let mut result = ZendArray::new();
@@ -126,7 +130,8 @@ impl MySqlExtension {
     ) -> Result<Zval, RuntimeError> {
         if args.is_empty() || args.len() > 2 {
             return Err(RuntimeError::new(
-                "db_execute() expects 1-2 parameters: (string $sql, array $params = [])".to_string(),
+                "db_execute() expects 1-2 parameters: (string $sql, array $params = [])"
+                    .to_string(),
                 lineno,
             ));
         }
@@ -139,16 +144,15 @@ impl MySqlExtension {
         };
 
         let pool = self.pool.clone();
-        let result = handle.block_on(async {
-            let mut query = sqlx::query(&sql);
-            for p in &params {
-                query = bind_param(query, p);
-            }
-            query.execute(&pool).await
-        }).map_err(|e| RuntimeError::new(
-            format!("db_execute() error: {}", e),
-            lineno,
-        ))?;
+        let result = handle
+            .block_on(async {
+                let mut query = sqlx::query(&sql);
+                for p in &params {
+                    query = bind_param(query, p);
+                }
+                query.execute(&pool).await
+            })
+            .map_err(|e| RuntimeError::new(format!("db_execute() error: {}", e), lineno))?;
 
         let affected = result.rows_affected();
         let last_id = result.last_insert_id() as i64;
@@ -185,7 +189,12 @@ enum ParamValue {
     Bool(bool),
 }
 
-fn zval_to_string(zval: &Zval, lineno: u32, func: &str, param_num: usize) -> Result<String, RuntimeError> {
+fn zval_to_string(
+    zval: &Zval,
+    lineno: u32,
+    func: &str,
+    param_num: usize,
+) -> Result<String, RuntimeError> {
     match &zval.value {
         ZvalValue::String(s) => Ok(s.borrow().val.clone()),
         _ => Err(RuntimeError::new(
@@ -195,7 +204,11 @@ fn zval_to_string(zval: &Zval, lineno: u32, func: &str, param_num: usize) -> Res
     }
 }
 
-fn zval_to_param_vec(zval: &Zval, lineno: u32, func: &str) -> Result<Vec<ParamValue>, RuntimeError> {
+fn zval_to_param_vec(
+    zval: &Zval,
+    lineno: u32,
+    func: &str,
+) -> Result<Vec<ParamValue>, RuntimeError> {
     match &zval.value {
         ZvalValue::Array(arr) => {
             let arr_ref = arr.borrow();
@@ -244,50 +257,47 @@ fn mysql_value_to_zval(row: &MySqlRow, ordinal: usize) -> Zval {
     use sqlx::ValueRef;
 
     // Check if value is NULL first
-    if row.try_get_raw(ordinal).map(|v| v.is_null()).unwrap_or(true) {
+    if row
+        .try_get_raw(ordinal)
+        .map(|v| v.is_null())
+        .unwrap_or(true)
+    {
         return Zval::new_null();
     }
 
     let type_name = row.column(ordinal).type_info().name();
     match type_name {
-        "BOOLEAN" | "BOOL" | "TINYINT(1)" => {
-            row.try_get::<bool, _>(ordinal)
-                .map(Zval::new_bool)
-                .unwrap_or_else(|_| Zval::new_null())
-        }
-        "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT"
-        | "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED"
-        | "INT UNSIGNED" | "BIGINT UNSIGNED" => {
-            row.try_get::<i64, _>(ordinal)
-                .map(Zval::new_long)
-                .unwrap_or_else(|_| Zval::new_null())
-        }
-        "FLOAT" | "DOUBLE" | "DECIMAL" => {
-            row.try_get::<f64, _>(ordinal)
-                .map(Zval::new_double)
-                .unwrap_or_else(|_| Zval::new_null())
-        }
+        "BOOLEAN" | "BOOL" | "TINYINT(1)" => row
+            .try_get::<bool, _>(ordinal)
+            .map(Zval::new_bool)
+            .unwrap_or_else(|_| Zval::new_null()),
+        "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "BIGINT" | "TINYINT UNSIGNED"
+        | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED" | "BIGINT UNSIGNED" => row
+            .try_get::<i64, _>(ordinal)
+            .map(Zval::new_long)
+            .unwrap_or_else(|_| Zval::new_null()),
+        "FLOAT" | "DOUBLE" | "DECIMAL" => row
+            .try_get::<f64, _>(ordinal)
+            .map(Zval::new_double)
+            .unwrap_or_else(|_| Zval::new_null()),
         "TIMESTAMP" => {
             // sqlx maps TIMESTAMP to DateTime<Utc>, not NaiveDateTime
             row.try_get::<chrono::DateTime<chrono::Utc>, _>(ordinal)
                 .map(|dt| Zval::new_string(dt.format("%Y-%m-%d %H:%M:%S").to_string()))
                 .unwrap_or_else(|_| Zval::new_null())
         }
-        "DATETIME" => {
-            row.try_get::<chrono::NaiveDateTime, _>(ordinal)
-                .map(|dt| Zval::new_string(dt.format("%Y-%m-%d %H:%M:%S").to_string()))
-                .unwrap_or_else(|_| Zval::new_null())
-        }
-        "DATE" => {
-            row.try_get::<chrono::NaiveDate, _>(ordinal)
-                .map(|d| Zval::new_string(d.format("%Y-%m-%d").to_string()))
-                .unwrap_or_else(|_| Zval::new_null())
-        }
-        "TIME" => {
-            row.try_get::<chrono::NaiveTime, _>(ordinal)
-                .map(|t| Zval::new_string(t.format("%H:%M:%S").to_string()))
-                .unwrap_or_else(|_| Zval::new_null())
-        }
+        "DATETIME" => row
+            .try_get::<chrono::NaiveDateTime, _>(ordinal)
+            .map(|dt| Zval::new_string(dt.format("%Y-%m-%d %H:%M:%S").to_string()))
+            .unwrap_or_else(|_| Zval::new_null()),
+        "DATE" => row
+            .try_get::<chrono::NaiveDate, _>(ordinal)
+            .map(|d| Zval::new_string(d.format("%Y-%m-%d").to_string()))
+            .unwrap_or_else(|_| Zval::new_null()),
+        "TIME" => row
+            .try_get::<chrono::NaiveTime, _>(ordinal)
+            .map(|t| Zval::new_string(t.format("%H:%M:%S").to_string()))
+            .unwrap_or_else(|_| Zval::new_null()),
         _ => {
             // Default: try as string (works for VARCHAR, TEXT, etc.)
             row.try_get::<String, _>(ordinal)

@@ -2,15 +2,15 @@
 
 pub mod token;
 
-pub use token::{Token, TokenType};
 use crate::error::LexerError;
+pub use token::{Token, TokenType};
 
 pub struct Lexer {
     input: Vec<char>,
     position: usize,
     line: usize,
     column: usize,
-    in_php: bool,  // true = PHP mode (normal tokenization), false = HTML mode
+    in_php: bool, // true = PHP mode (normal tokenization), false = HTML mode
 }
 
 impl Lexer {
@@ -518,6 +518,10 @@ impl Lexer {
             "instanceof" => TokenType::Instanceof,
             "const" => TokenType::Const,
             "global" => TokenType::Global,
+            "match" => TokenType::Match,
+            "enum" => TokenType::Enum,
+            "readonly" => TokenType::Readonly,
+            "attribute" => TokenType::Attribute,
             "isset" => TokenType::Identifier("isset".to_string()),
             "empty" => TokenType::Identifier("empty".to_string()),
             "unset" => TokenType::Identifier("unset".to_string()),

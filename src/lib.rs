@@ -1,18 +1,18 @@
-pub mod zend;
-pub mod sapi;
-pub mod ext;
 pub mod error;
+pub mod ext;
+pub mod sapi;
+pub mod zend;
 
+use crate::zend::compiler::CompiledScript;
+use crate::zend::compiler::Compiler;
 use crate::zend::lexer::Lexer;
 use crate::zend::parser::Parser;
-use crate::zend::compiler::Compiler;
-use crate::zend::compiler::CompiledScript;
 use crate::zend::vm::ZendVM;
 use std::sync::Arc;
 
 // Re-export web types for server usage
-pub use crate::zend::vm::{WebContext, WebResponse};
 pub use crate::ext::Extension;
+pub use crate::zend::vm::{WebContext, WebResponse};
 
 /// Compile PHP source code to a CompiledScript (without executing)
 pub fn compile_script(source: &str) -> Result<CompiledScript, Box<dyn std::error::Error>> {
@@ -57,7 +57,10 @@ pub fn execute_script(source: &str) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Execute a PHP script with a known file path (for include path resolution)
-pub fn execute_script_with_path(source: &str, file_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn execute_script_with_path(
+    source: &str,
+    file_path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
     let compiled_script = compile_script(source)?;
 
     // Debug: Print compiled script
@@ -84,7 +87,11 @@ pub fn execute_script_with_path(source: &str, file_path: &str) -> Result<(), Box
 }
 
 /// Execute a PHP script in web mode with a WebContext, returning the response.
-pub fn execute_web(source: &str, file_path: &str, ctx: WebContext) -> Result<WebResponse, Box<dyn std::error::Error>> {
+pub fn execute_web(
+    source: &str,
+    file_path: &str,
+    ctx: WebContext,
+) -> Result<WebResponse, Box<dyn std::error::Error>> {
     let compiled_script = compile_script(source)?;
 
     let mut vm = ZendVM::new();

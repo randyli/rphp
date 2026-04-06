@@ -38,10 +38,16 @@ echo "=================================================="
 echo ""
 
 # Read test config and run tests
-while IFS=: read -r filename expected_output || [ -n "$filename" ]; do
+while IFS= read -r line || [ -n "$line" ]; do
+    # Remove carriage return (Windows CRLF handling)
+    line="${line//$'\r'/}"
     # Skip comments and empty lines
-    [[ "$filename" =~ ^#.*$ ]] && continue
-    [[ -z "$filename" ]] && continue
+    [[ "$line" =~ ^#.*$ ]] && continue
+    [[ -z "$line" ]] && continue
+
+    # Parse filename and expected output
+    filename="${line%%:*}"
+    expected_output="${line#*:}"
 
     TOTAL=$((TOTAL + 1))
 

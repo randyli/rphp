@@ -89,8 +89,10 @@ impl Parser {
             TokenType::Do => self.parse_do_while_statement(),
             TokenType::Const => self.parse_const_declaration(),
             TokenType::Global => self.parse_global_statement(),
-            TokenType::Include | TokenType::IncludeOnce |
-            TokenType::Require | TokenType::RequireOnce => self.parse_expression_statement(),
+            TokenType::Include
+            | TokenType::IncludeOnce
+            | TokenType::Require
+            | TokenType::RequireOnce => self.parse_expression_statement(),
             _ => self.parse_expression_statement(),
         }
     }
@@ -263,7 +265,10 @@ impl Parser {
             (None, first_var)
         };
 
-        self.consume(&TokenType::CloseParen, "Expected ')' after foreach variables")?;
+        self.consume(
+            &TokenType::CloseParen,
+            "Expected ')' after foreach variables",
+        )?;
 
         let body = self.parse_block()?;
 
@@ -300,7 +305,12 @@ impl Parser {
         let body = self.parse_block()?;
 
         Ok(Statement {
-            kind: StatementKind::Function { name, params, return_type, body },
+            kind: StatementKind::Function {
+                name,
+                params,
+                return_type,
+                body,
+            },
             line,
             column,
         })
@@ -315,7 +325,12 @@ impl Parser {
 
     /// Shared class parser for both regular and abstract classes.
     /// Called after 'class' keyword has been consumed.
-    fn parse_class_declaration_inner(&mut self, is_abstract: bool, line: u32, column: u32) -> Result<Statement, ParseError> {
+    fn parse_class_declaration_inner(
+        &mut self,
+        is_abstract: bool,
+        line: u32,
+        column: u32,
+    ) -> Result<Statement, ParseError> {
         let name = match &self.current_token().token_type {
             TokenType::Identifier(n) => {
                 let name = n.clone();
@@ -410,14 +425,21 @@ impl Parser {
             };
 
             // Check for 'abstract' modifier for methods (can also come after visibility: public abstract function)
-            let is_abstract = is_abstract_prefix || if self.match_token(&TokenType::Abstract) {
-                self.advance();
-                true
-            } else {
-                false
-            };
+            let is_abstract = is_abstract_prefix
+                || if self.match_token(&TokenType::Abstract) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
 
-            self.parse_class_member(visibility, is_static, is_abstract, &mut properties, &mut methods)?;
+            self.parse_class_member(
+                visibility,
+                is_static,
+                is_abstract,
+                &mut properties,
+                &mut methods,
+            )?;
         }
 
         self.consume(&TokenType::CloseBrace, "Expected '}' after class body")?;
@@ -851,7 +873,10 @@ impl Parser {
 
             if let Some(target_type) = cast_type {
                 // Check if followed by close paren
-                if self.peek_token_at(2).map_or(false, |t| matches!(t.token_type, TokenType::CloseParen)) {
+                if self
+                    .peek_token_at(2)
+                    .map_or(false, |t| matches!(t.token_type, TokenType::CloseParen))
+                {
                     let line = self.current_token().line as u32;
                     let column = self.current_token().column as u32;
                     self.advance(); // consume '('
@@ -1009,7 +1034,10 @@ impl Parser {
                             }
                         }
 
-                        self.consume(&TokenType::CloseParen, "Expected ')' after method arguments")?;
+                        self.consume(
+                            &TokenType::CloseParen,
+                            "Expected ')' after method arguments",
+                        )?;
                         expr = Expr {
                             kind: ExprKind::MethodCall {
                                 object: Box::new(expr),
@@ -1068,7 +1096,9 @@ impl Parser {
                             line,
                             column,
                         };
-                    } else if let TokenType::Variable(prop_name) = &self.current_token().token_type.clone() {
+                    } else if let TokenType::Variable(prop_name) =
+                        &self.current_token().token_type.clone()
+                    {
                         // Static property as Variable token: ClassName::$property
                         let property_name = prop_name.clone();
                         self.advance();
@@ -1093,7 +1123,10 @@ impl Parser {
                         };
 
                         // Must be followed by parentheses
-                        self.consume(&TokenType::OpenParen, "Expected '(' after static method name")?;
+                        self.consume(
+                            &TokenType::OpenParen,
+                            "Expected '(' after static method name",
+                        )?;
                         let mut args = Vec::new();
 
                         if !self.match_token(&TokenType::CloseParen) {
@@ -1106,7 +1139,10 @@ impl Parser {
                             }
                         }
 
-                        self.consume(&TokenType::CloseParen, "Expected ')' after static method arguments")?;
+                        self.consume(
+                            &TokenType::CloseParen,
+                            "Expected ')' after static method arguments",
+                        )?;
 
                         expr = Expr {
                             kind: ExprKind::StaticMethodCall {
@@ -1153,8 +1189,10 @@ impl Parser {
         let column = self.current_token().column as u32;
 
         match &self.current_token().token_type.clone() {
-            TokenType::Include | TokenType::IncludeOnce |
-            TokenType::Require | TokenType::RequireOnce => {
+            TokenType::Include
+            | TokenType::IncludeOnce
+            | TokenType::Require
+            | TokenType::RequireOnce => {
                 let include_type = match &self.current_token().token_type {
                     TokenType::Include => IncludeType::Include,
                     TokenType::IncludeOnce => IncludeType::IncludeOnce,
@@ -1306,7 +1344,9 @@ impl Parser {
                     let expr = self.parse_expression()?;
                     self.consume(&TokenType::CloseParen, "Expected ')' after empty arg")?;
                     return Ok(Expr {
-                        kind: ExprKind::Empty { expr: Box::new(expr) },
+                        kind: ExprKind::Empty {
+                            expr: Box::new(expr),
+                        },
                         line,
                         column,
                     });
@@ -1328,7 +1368,10 @@ impl Parser {
                     // Actually unset is a statement but we parse it as an expression here
                     // The expression_statement wrapper will handle the semicolon
                     return Ok(Expr {
-                        kind: ExprKind::Call { callee: "__unset".to_string(), args: variables },
+                        kind: ExprKind::Call {
+                            callee: "__unset".to_string(),
+                            args: variables,
+                        },
                         line,
                         column,
                     });
@@ -1401,7 +1444,10 @@ impl Parser {
                     }
                 }
 
-                self.consume(&TokenType::CloseParen, "Expected ')' after constructor arguments")?;
+                self.consume(
+                    &TokenType::CloseParen,
+                    "Expected ')' after constructor arguments",
+                )?;
 
                 Ok(Expr {
                     kind: ExprKind::New { class_name, args },
@@ -1457,7 +1503,10 @@ impl Parser {
                 let params = self.parse_parameter_list()?;
                 let return_type = self.parse_return_type_decl()?;
 
-                self.consume(&TokenType::DoubleArrow, "Expected '=>' after arrow function parameters")?;
+                self.consume(
+                    &TokenType::DoubleArrow,
+                    "Expected '=>' after arrow function parameters",
+                )?;
 
                 let expr = self.parse_expression()?;
 
@@ -1466,6 +1515,77 @@ impl Parser {
                         params,
                         return_type,
                         expr: Box::new(expr),
+                    },
+                    line,
+                    column,
+                })
+            }
+            TokenType::Match => {
+                // Match expression: match($x) { 1 => 'one', default => 'other' }
+                self.advance(); // consume 'match'
+                self.consume(&TokenType::OpenParen, "Expected '(' after 'match'")?;
+                let match_expr = self.parse_expression()?;
+                self.consume(
+                    &TokenType::CloseParen,
+                    "Expected ')' after match expression",
+                )?;
+                self.consume(&TokenType::OpenBrace, "Expected '{' after match expression")?;
+
+                let mut arms = Vec::new();
+                loop {
+                    if self.match_token(&TokenType::CloseBrace) {
+                        break;
+                    }
+
+                    // Check for 'default'
+                    let is_default = if self.match_token(&TokenType::Default) {
+                        self.advance();
+                        true
+                    } else {
+                        false
+                    };
+
+                    // Parse patterns (comma-separated values for multi-match)
+                    let mut patterns = Vec::new();
+                    if !is_default {
+                        loop {
+                            patterns.push(self.parse_expression()?);
+                            if self.match_token(&TokenType::Comma) {
+                                self.advance();
+                                // Check if next token is '=>' (end of patterns) or another expression
+                                if self.match_token(&TokenType::DoubleArrow) {
+                                    break;
+                                }
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+
+                    self.consume(&TokenType::DoubleArrow, "Expected '=>' in match arm")?;
+                    let body = self.parse_expression()?;
+
+                    arms.push(MatchArm {
+                        patterns,
+                        is_default,
+                        body,
+                    });
+
+                    // Optional trailing comma
+                    if self.match_token(&TokenType::Comma) {
+                        self.advance();
+                    }
+                }
+
+                self.consume(
+                    &TokenType::CloseBrace,
+                    "Expected '}' after match expression",
+                )?;
+
+                Ok(Expr {
+                    kind: ExprKind::Match {
+                        expr: Box::new(match_expr),
+                        arms,
                     },
                     line,
                     column,
@@ -1510,7 +1630,10 @@ impl Parser {
             }
         }
 
-        self.consume(&TokenType::CloseBracket, "Expected ']' after array elements")?;
+        self.consume(
+            &TokenType::CloseBracket,
+            "Expected ']' after array elements",
+        )?;
         Ok(Expr {
             kind: ExprKind::ArrayLiteral { elements },
             line,
@@ -1685,7 +1808,10 @@ impl Parser {
 
             // Abstract methods have no body (just semicolon)
             let body = if is_abstract {
-                self.consume(&TokenType::Semicolon, "Expected ';' after abstract method declaration")?;
+                self.consume(
+                    &TokenType::Semicolon,
+                    "Expected ';' after abstract method declaration",
+                )?;
                 Vec::new()
             } else {
                 self.parse_block()?
@@ -1712,7 +1838,10 @@ impl Parser {
                 None
             };
 
-            self.consume(&TokenType::Semicolon, "Expected ';' after property declaration")?;
+            self.consume(
+                &TokenType::Semicolon,
+                "Expected ';' after property declaration",
+            )?;
 
             properties.push(Property {
                 visibility,
@@ -1798,7 +1927,7 @@ impl Parser {
                 | TokenType::Void
                 | TokenType::Mixed
                 | TokenType::Question  // nullable type
-                | TokenType::Identifier(_)  // class name
+                | TokenType::Identifier(_) // class name
         )
     }
 
@@ -1867,7 +1996,10 @@ impl Parser {
             let params = self.parse_parameter_list()?;
             let return_type = self.parse_return_type_decl()?;
 
-            self.consume(&TokenType::Semicolon, "Expected ';' after interface method declaration")?;
+            self.consume(
+                &TokenType::Semicolon,
+                "Expected ';' after interface method declaration",
+            )?;
 
             methods.push(InterfaceMethod {
                 name: method_name,
@@ -1929,18 +2061,19 @@ impl Parser {
             if self.check(&TokenType::Function) {
                 // Method
                 self.advance(); // consume 'function'
-                let method_name = if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
-                    let n = name.clone();
-                    self.advance();
-                    n
-                } else {
-                    return Err(ParseError::UnexpectedToken {
-                        expected: "method name".to_string(),
-                        found: format!("{:?}", self.current_token().token_type),
-                        line: self.current_token().line,
-                        column: self.current_token().column,
-                    });
-                };
+                let method_name =
+                    if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+                        let n = name.clone();
+                        self.advance();
+                        n
+                    } else {
+                        return Err(ParseError::UnexpectedToken {
+                            expected: "method name".to_string(),
+                            found: format!("{:?}", self.current_token().token_type),
+                            line: self.current_token().line,
+                            column: self.current_token().column,
+                        });
+                    };
 
                 self.consume(&TokenType::OpenParen, "Expected '(' after method name")?;
                 let params = self.parse_parameter_list()?;
@@ -2066,30 +2199,41 @@ impl Parser {
             }
 
             // Parse variable name: $e
-            let variable = if let TokenType::Variable(name) = &self.current_token().token_type.clone() {
-                let v = name.clone();
-                self.advance();
-                v
-            } else {
-                return Err(ParseError::UnexpectedToken {
-                    expected: "variable".to_string(),
-                    found: format!("{:?}", self.current_token().token_type),
-                    line: self.current_token().line,
-                    column: self.current_token().column,
-                });
-            };
+            let variable =
+                if let TokenType::Variable(name) = &self.current_token().token_type.clone() {
+                    let v = name.clone();
+                    self.advance();
+                    v
+                } else {
+                    return Err(ParseError::UnexpectedToken {
+                        expected: "variable".to_string(),
+                        found: format!("{:?}", self.current_token().token_type),
+                        line: self.current_token().line,
+                        column: self.current_token().column,
+                    });
+                };
 
-            self.consume(&TokenType::CloseParen, "Expected ')' after catch declaration")?;
+            self.consume(
+                &TokenType::CloseParen,
+                "Expected ')' after catch declaration",
+            )?;
 
             // Parse catch body
-            self.consume(&TokenType::OpenBrace, "Expected '{' after catch declaration")?;
+            self.consume(
+                &TokenType::OpenBrace,
+                "Expected '{' after catch declaration",
+            )?;
             let mut body = Vec::new();
             while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
                 body.push(self.parse_statement()?);
             }
             self.consume(&TokenType::CloseBrace, "Expected '}' after catch block")?;
 
-            catches.push(CatchClause { types, variable, body });
+            catches.push(CatchClause {
+                types,
+                variable,
+                body,
+            });
         }
 
         // Parse optional finally block
@@ -2132,7 +2276,10 @@ impl Parser {
         // Parse qualified name: Foo\Bar\Baz
         let name = self.parse_qualified_name()?;
 
-        self.consume(&TokenType::Semicolon, "Expected ';' after namespace declaration")?;
+        self.consume(
+            &TokenType::Semicolon,
+            "Expected ';' after namespace declaration",
+        )?;
 
         Ok(Statement {
             kind: StatementKind::NamespaceDecl { name },
@@ -2212,7 +2359,10 @@ impl Parser {
         self.advance(); // consume 'switch'
         self.consume(&TokenType::OpenParen, "Expected '(' after 'switch'")?;
         let expr = self.parse_expression()?;
-        self.consume(&TokenType::CloseParen, "Expected ')' after switch expression")?;
+        self.consume(
+            &TokenType::CloseParen,
+            "Expected ')' after switch expression",
+        )?;
         self.consume(&TokenType::OpenBrace, "Expected '{' after switch")?;
 
         let mut cases = Vec::new();
@@ -2288,7 +2438,10 @@ impl Parser {
         self.consume(&TokenType::OpenParen, "Expected '(' after 'while'")?;
         let condition = self.parse_expression()?;
         self.consume(&TokenType::CloseParen, "Expected ')' after condition")?;
-        self.consume(&TokenType::Semicolon, "Expected ';' after do-while condition")?;
+        self.consume(
+            &TokenType::Semicolon,
+            "Expected ';' after do-while condition",
+        )?;
 
         Ok(Statement {
             kind: StatementKind::DoWhile { body, condition },
@@ -2342,7 +2495,10 @@ impl Parser {
             self.advance(); // consume ','
         }
 
-        self.consume(&TokenType::Semicolon, "Expected ';' after global declaration")?;
+        self.consume(
+            &TokenType::Semicolon,
+            "Expected ';' after global declaration",
+        )?;
 
         Ok(Statement {
             kind: StatementKind::Global { variables },

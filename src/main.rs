@@ -39,7 +39,11 @@ fn main() {
 
     match cli.command {
         Some(Commands::Run { script }) => run_script(&script),
-        Some(Commands::Serve { port, host, docroot }) => {
+        Some(Commands::Serve {
+            port,
+            host,
+            docroot,
+        }) => {
             let docroot = docroot.unwrap_or_else(|| {
                 std::env::current_dir()
                     .expect("Failed to get current directory")
@@ -48,10 +52,12 @@ fn main() {
             });
 
             // Load project config from docroot/rphp.toml
-            let docroot_path = std::path::PathBuf::from(&docroot).canonicalize().unwrap_or_else(|_| {
-                eprintln!("Error: document root '{}' does not exist", docroot);
-                std::process::exit(1);
-            });
+            let docroot_path = std::path::PathBuf::from(&docroot)
+                .canonicalize()
+                .unwrap_or_else(|_| {
+                    eprintln!("Error: document root '{}' does not exist", docroot);
+                    std::process::exit(1);
+                });
             let config = rphp::sapi::config::RphpConfig::load(&docroot_path);
 
             // Extensions are built inside the server runtime to ensure

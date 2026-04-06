@@ -1,10 +1,13 @@
-use crate::error::RuntimeError;
-use crate::zend::compiler::{ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand, FOREACH_INDEX_PREFIX};
-use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
-use crate::zend::types::{Zval, ZvalValue, ArrayKey};
-use crate::zend::types::zval::ClosureValue;
 use super::builtins;
 use super::{WebContext, WebResponse};
+use crate::error::RuntimeError;
+use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
+use crate::zend::compiler::{
+    ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand,
+    FOREACH_INDEX_PREFIX,
+};
+use crate::zend::types::zval::ClosureValue;
+use crate::zend::types::{ArrayKey, Zval, ZvalValue};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -39,8 +42,8 @@ pub struct ZendVM {
     current_class: Option<String>,
 
     // Exception handling state
-    current_exception: Option<Zval>,       // Currently thrown exception
-    in_finally: bool,                       // Whether we're executing a finally block
+    current_exception: Option<Zval>, // Currently thrown exception
+    in_finally: bool,                // Whether we're executing a finally block
 
     // File path of the currently executing script (for include resolution)
     script_path: Option<String>,
@@ -49,7 +52,7 @@ pub struct ZendVM {
     included_files: HashSet<String>,
 
     // Web mode: output buffering and response metadata
-    output_buffer: Option<Vec<u8>>,       // None = CLI mode (direct stdout)
+    output_buffer: Option<Vec<u8>>, // None = CLI mode (direct stdout)
     response_headers: Vec<(String, String)>,
     response_code: u16,
 
@@ -62,7 +65,7 @@ pub struct ZendVM {
 
 struct ExecutionFrame {
     instructions: Vec<Instruction>,
-    constants: Vec<Zval>,  // Function-specific constants
+    constants: Vec<Zval>, // Function-specific constants
     pc: usize,
     symbol_table: HashMap<String, Zval>,
     temp_vars: Vec<Zval>,
@@ -155,7 +158,7 @@ impl ZendVM {
 
     /// Enable web mode: activates output buffering and injects superglobals.
     pub fn with_web_context(&mut self, ctx: WebContext) {
-        use crate::zend::types::{ZendArray, ArrayKey};
+        use crate::zend::types::{ArrayKey, ZendArray};
 
         // Enable output buffering
         self.output_buffer = Some(Vec::new());
@@ -165,28 +168,32 @@ impl ZendVM {
         for (k, v) in &ctx.get {
             get_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_GET".to_string(), Zval::new_array_from(get_array));
+        self.global_symbol_table
+            .insert("_GET".to_string(), Zval::new_array_from(get_array));
 
         // Build $_POST
         let mut post_array = ZendArray::new();
         for (k, v) in &ctx.post {
             post_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_POST".to_string(), Zval::new_array_from(post_array));
+        self.global_symbol_table
+            .insert("_POST".to_string(), Zval::new_array_from(post_array));
 
         // Build $_SERVER
         let mut server_array = ZendArray::new();
         for (k, v) in &ctx.server {
             server_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_SERVER".to_string(), Zval::new_array_from(server_array));
+        self.global_symbol_table
+            .insert("_SERVER".to_string(), Zval::new_array_from(server_array));
 
         // Build $_COOKIE
         let mut cookie_array = ZendArray::new();
         for (k, v) in &ctx.cookies {
             cookie_array.insert(ArrayKey::String(k.clone()), Zval::new_string(v.clone()));
         }
-        self.global_symbol_table.insert("_COOKIE".to_string(), Zval::new_array_from(cookie_array));
+        self.global_symbol_table
+            .insert("_COOKIE".to_string(), Zval::new_array_from(cookie_array));
     }
 
     /// Execute script in web mode and return the collected response.
@@ -217,8 +224,8 @@ impl ZendVM {
     }
 
     fn register_builtin_classes(&mut self) {
-        use crate::zend::compiler::{ClassProperty};
         use crate::zend::ast::Visibility;
+        use crate::zend::compiler::ClassProperty;
 
         // Built-in Exception class
         let exception_class = ClassEntry {
@@ -250,13 +257,27 @@ impl ZendVM {
                     params: vec!["message".to_string(), "code".to_string()],
                     instructions: vec![
                         // $this->message = $message
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("message".to_string())).with_result(1),
-                        Instruction::new(Opcode::StoreProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("this".to_string()))
+                            .with_result(0),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("message".to_string()))
+                            .with_result(1),
+                        Instruction::new(Opcode::StoreProperty)
+                            .with_operand1(Operand::Tmp(0))
+                            .with_operand2(Operand::Const(0))
+                            .with_result(1),
                         // $this->code = $code
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(2),
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("code".to_string())).with_result(3),
-                        Instruction::new(Opcode::StoreProperty).with_operand1(Operand::Tmp(2)).with_operand2(Operand::Const(1)).with_result(3),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("this".to_string()))
+                            .with_result(2),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("code".to_string()))
+                            .with_result(3),
+                        Instruction::new(Opcode::StoreProperty)
+                            .with_operand1(Operand::Tmp(2))
+                            .with_operand2(Operand::Const(1))
+                            .with_result(3),
                         // return
                         Instruction::new(Opcode::Return),
                     ],
@@ -273,13 +294,16 @@ impl ZendVM {
                     is_static: false,
                     params: vec![],
                     instructions: vec![
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
-                        Instruction::new(Opcode::FetchProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("this".to_string()))
+                            .with_result(0),
+                        Instruction::new(Opcode::FetchProperty)
+                            .with_operand1(Operand::Tmp(0))
+                            .with_operand2(Operand::Const(0))
+                            .with_result(1),
                         Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
                     ],
-                    constants: vec![
-                        Zval::new_string("message".to_string()),
-                    ],
+                    constants: vec![Zval::new_string("message".to_string())],
                     exception_table: Vec::new(),
                 },
                 // getCode()
@@ -289,19 +313,23 @@ impl ZendVM {
                     is_static: false,
                     params: vec![],
                     instructions: vec![
-                        Instruction::new(Opcode::LoadVar).with_operand1(Operand::Var("this".to_string())).with_result(0),
-                        Instruction::new(Opcode::FetchProperty).with_operand1(Operand::Tmp(0)).with_operand2(Operand::Const(0)).with_result(1),
+                        Instruction::new(Opcode::LoadVar)
+                            .with_operand1(Operand::Var("this".to_string()))
+                            .with_result(0),
+                        Instruction::new(Opcode::FetchProperty)
+                            .with_operand1(Operand::Tmp(0))
+                            .with_operand2(Operand::Const(0))
+                            .with_result(1),
                         Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
                     ],
-                    constants: vec![
-                        Zval::new_string("code".to_string()),
-                    ],
+                    constants: vec![Zval::new_string("code".to_string())],
                     exception_table: Vec::new(),
                 },
             ],
         };
 
-        self.classes.insert("Exception".to_string(), exception_class);
+        self.classes
+            .insert("Exception".to_string(), exception_class);
     }
 
     pub fn execute(&mut self, script: CompiledScript) -> Result<(), RuntimeError> {
@@ -327,7 +355,7 @@ impl ZendVM {
         }
 
         self.current_frame.instructions = script.instructions;
-        self.current_frame.constants = script.constants;  // Set frame constants
+        self.current_frame.constants = script.constants; // Set frame constants
         self.current_frame.exception_table = script.exception_table;
 
         // Execute main loop
@@ -351,12 +379,20 @@ impl ZendVM {
 
     fn execute_instruction(&mut self, inst: Instruction) -> Result<(), RuntimeError> {
         if self.debug {
-            eprintln!("[DEBUG] Executing PC={}, inst={:?}", self.current_frame.pc - 1, inst);
+            eprintln!(
+                "[DEBUG] Executing PC={}, inst={:?}",
+                self.current_frame.pc - 1,
+                inst
+            );
         }
         match inst.opcode {
             Opcode::Nop => {}
 
-            Opcode::ConstLong | Opcode::ConstDouble | Opcode::ConstString | Opcode::ConstBool | Opcode::ConstNull => {
+            Opcode::ConstLong
+            | Opcode::ConstDouble
+            | Opcode::ConstString
+            | Opcode::ConstBool
+            | Opcode::ConstNull => {
                 if let Some(Operand::Const(idx)) = inst.operand1 {
                     let value = self.current_frame.constants[idx].clone();
                     if let Some(result_idx) = inst.result {
@@ -415,7 +451,10 @@ impl ZendVM {
                     let l = left.to_long();
                     let r = right.to_long();
                     if r == 0 {
-                        return Err(RuntimeError::new("Division by zero".to_string(), inst.lineno));
+                        return Err(RuntimeError::new(
+                            "Division by zero".to_string(),
+                            inst.lineno,
+                        ));
                     }
                     let result = Zval::new_long(l % r);
 
@@ -425,8 +464,14 @@ impl ZendVM {
                 }
             }
 
-            Opcode::IsEqual | Opcode::IsNotEqual | Opcode::IsIdentical | Opcode::IsNotIdentical |
-            Opcode::IsLess | Opcode::IsGreater | Opcode::IsLessOrEqual | Opcode::IsGreaterOrEqual => {
+            Opcode::IsEqual
+            | Opcode::IsNotEqual
+            | Opcode::IsIdentical
+            | Opcode::IsNotIdentical
+            | Opcode::IsLess
+            | Opcode::IsGreater
+            | Opcode::IsLessOrEqual
+            | Opcode::IsGreaterOrEqual => {
                 if let (Some(Operand::Tmp(left_idx)), Some(Operand::Tmp(right_idx))) =
                     (&inst.operand1, &inst.operand2)
                 {
@@ -528,8 +573,8 @@ impl ZendVM {
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected array, found {:?}", array.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
@@ -537,8 +582,11 @@ impl ZendVM {
             Opcode::AddArrayKeyValue => {
                 // Add key-value pair to array: arr[key] = value
                 // result stores array_tmp, operand1 is key, operand2 is value
-                if let (Some(result_idx), Some(Operand::Tmp(key_idx)), Some(Operand::Tmp(value_idx))) =
-                    (inst.result, &inst.operand1, &inst.operand2)
+                if let (
+                    Some(result_idx),
+                    Some(Operand::Tmp(key_idx)),
+                    Some(Operand::Tmp(value_idx)),
+                ) = (inst.result, &inst.operand1, &inst.operand2)
                 {
                     let key_zval = self.get_temp(*key_idx, inst.lineno)?;
                     let value = self.get_temp(*value_idx, inst.lineno)?;
@@ -547,7 +595,9 @@ impl ZendVM {
                     // Convert key to ArrayKey
                     let key = match &key_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
-                        ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
+                        ZvalValue::String(s) => {
+                            crate::zend::types::ArrayKey::String(s.borrow().val.clone())
+                        }
                         _ => crate::zend::types::ArrayKey::String(key_zval.to_string()),
                     };
 
@@ -556,16 +606,19 @@ impl ZendVM {
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected array, found {:?}", array.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
 
             Opcode::ArrayFetch => {
                 // Read array element: $arr[index]
-                if let (Some(Operand::Tmp(array_idx)), Some(Operand::Tmp(index_idx)), Some(result_idx)) =
-                    (&inst.operand1, &inst.operand2, inst.result)
+                if let (
+                    Some(Operand::Tmp(array_idx)),
+                    Some(Operand::Tmp(index_idx)),
+                    Some(result_idx),
+                ) = (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let index_zval = self.get_temp(*index_idx, inst.lineno)?;
                     let array = self.get_temp(*array_idx, inst.lineno)?;
@@ -573,20 +626,24 @@ impl ZendVM {
                     // Convert index to ArrayKey
                     let key = match &index_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
-                        ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
+                        ZvalValue::String(s) => {
+                            crate::zend::types::ArrayKey::String(s.borrow().val.clone())
+                        }
                         _ => crate::zend::types::ArrayKey::String(index_zval.to_string()),
                     };
 
                     if let ZvalValue::Array(arr_rc) = &array.value {
-                        let value = arr_rc.borrow().get(&key)
+                        let value = arr_rc
+                            .borrow()
+                            .get(&key)
                             .cloned()
                             .unwrap_or_else(|| Zval::new_null());
                         self.set_temp(result_idx, value);
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected array, found {:?}", array.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
@@ -594,8 +651,11 @@ impl ZendVM {
             Opcode::ArrayStore => {
                 // Write array element: $arr[index] = value
                 // result stores array_tmp, operand1 is index, operand2 is value
-                if let (Some(result_idx), Some(Operand::Tmp(index_idx)), Some(Operand::Tmp(value_idx))) =
-                    (inst.result, &inst.operand1, &inst.operand2)
+                if let (
+                    Some(result_idx),
+                    Some(Operand::Tmp(index_idx)),
+                    Some(Operand::Tmp(value_idx)),
+                ) = (inst.result, &inst.operand1, &inst.operand2)
                 {
                     let index_zval = self.get_temp(*index_idx, inst.lineno)?;
                     let value = self.get_temp(*value_idx, inst.lineno)?;
@@ -604,7 +664,9 @@ impl ZendVM {
                     // Convert index to ArrayKey
                     let key = match &index_zval.value {
                         ZvalValue::Long(l) => crate::zend::types::ArrayKey::Long(*l),
-                        ZvalValue::String(s) => crate::zend::types::ArrayKey::String(s.borrow().val.clone()),
+                        ZvalValue::String(s) => {
+                            crate::zend::types::ArrayKey::String(s.borrow().val.clone())
+                        }
                         _ => crate::zend::types::ArrayKey::String(index_zval.to_string()),
                     };
 
@@ -613,8 +675,8 @@ impl ZendVM {
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected array, found {:?}", array.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
@@ -674,9 +736,11 @@ impl ZendVM {
                 if let Some(Operand::Tmp(tmp_idx)) = inst.operand1 {
                     let value = self.get_temp(tmp_idx, inst.lineno)?;
                     // Try to add to static method call first, then method call, then function call
-                    if let Some(ref mut static_call) = self.current_frame.pending_static_method_call {
+                    if let Some(ref mut static_call) = self.current_frame.pending_static_method_call
+                    {
                         static_call.args.push(value);
-                    } else if let Some(ref mut method_call) = self.current_frame.pending_method_call {
+                    } else if let Some(ref mut method_call) = self.current_frame.pending_method_call
+                    {
                         method_call.args.push(value);
                     } else if let Some(ref mut call) = self.current_frame.pending_call {
                         call.args.push(value);
@@ -730,7 +794,7 @@ impl ZendVM {
                         if class_entry.is_abstract {
                             return Err(RuntimeError::new(
                                 format!("Cannot instantiate abstract class '{}'", class_name),
-                                inst.lineno
+                                inst.lineno,
                             ));
                         }
 
@@ -738,7 +802,7 @@ impl ZendVM {
                         if class_entry.is_trait {
                             return Err(RuntimeError::new(
                                 format!("Cannot instantiate trait '{}'", class_name),
-                                inst.lineno
+                                inst.lineno,
                             ));
                         }
 
@@ -753,7 +817,9 @@ impl ZendVM {
                             if let Some(parent_name) = &class_entry.parent {
                                 if let Some(parent_entry) = self.classes.get(parent_name).cloned() {
                                     for prop in &parent_entry.properties {
-                                        let default_value = prop.default_value.clone()
+                                        let default_value = prop
+                                            .default_value
+                                            .clone()
                                             .unwrap_or_else(|| Zval::new_null());
                                         obj_ref.set_property(prop.name.clone(), default_value);
                                     }
@@ -762,7 +828,9 @@ impl ZendVM {
 
                             // Then initialize own properties (can override parent class properties)
                             for prop in &class_entry.properties {
-                                let default_value = prop.default_value.clone()
+                                let default_value = prop
+                                    .default_value
+                                    .clone()
                                     .unwrap_or_else(|| Zval::new_null());
                                 obj_ref.set_property(prop.name.clone(), default_value);
                             }
@@ -772,16 +840,19 @@ impl ZendVM {
                     } else {
                         return Err(RuntimeError::new(
                             format!("Class '{}' not found", class_name),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
 
             Opcode::FetchProperty => {
                 // Read object property: $obj->property
-                if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(result_idx)) =
-                    (&inst.operand1, &inst.operand2, inst.result)
+                if let (
+                    Some(Operand::Tmp(obj_idx)),
+                    Some(Operand::Const(prop_name_idx)),
+                    Some(result_idx),
+                ) = (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let obj = self.get_temp(*obj_idx, inst.lineno)?;
                     let prop_name_zval = self.current_frame.constants[*prop_name_idx].clone();
@@ -789,15 +860,16 @@ impl ZendVM {
 
                     if let ZvalValue::Object(obj_rc) = &obj.value {
                         let obj_ref = obj_rc.borrow();
-                        let value = obj_ref.get_property(&prop_name)
+                        let value = obj_ref
+                            .get_property(&prop_name)
                             .cloned()
                             .unwrap_or_else(|| Zval::new_null());
                         self.set_temp(result_idx, value);
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected object, found {:?}", obj.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
@@ -805,8 +877,11 @@ impl ZendVM {
             Opcode::StoreProperty => {
                 // Write object property: $obj->property = value
                 // operand1: object tmp, operand2: property name const, result: value tmp
-                if let (Some(Operand::Tmp(obj_idx)), Some(Operand::Const(prop_name_idx)), Some(value_idx)) =
-                    (&inst.operand1, &inst.operand2, inst.result)
+                if let (
+                    Some(Operand::Tmp(obj_idx)),
+                    Some(Operand::Const(prop_name_idx)),
+                    Some(value_idx),
+                ) = (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let obj = self.get_temp(*obj_idx, inst.lineno)?;
                     let prop_name_zval = self.current_frame.constants[*prop_name_idx].clone();
@@ -819,8 +894,8 @@ impl ZendVM {
                     } else {
                         return Err(RuntimeError::new(
                             format!("Type error: expected object, found {:?}", obj.type_info),
-                            inst.lineno
-                    ));
+                            inst.lineno,
+                        ));
                     }
                 }
             }
@@ -845,7 +920,12 @@ impl ZendVM {
             Opcode::DoMethodCall => {
                 // Execute method call
                 if let Some(method_call) = self.current_frame.pending_method_call.take() {
-                    let result = self.call_method(method_call.object, &method_call.method_name, method_call.args, inst.lineno)?;
+                    let result = self.call_method(
+                        method_call.object,
+                        &method_call.method_name,
+                        method_call.args,
+                        inst.lineno,
+                    )?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
                     }
@@ -855,18 +935,29 @@ impl ZendVM {
             Opcode::FetchStaticProperty => {
                 // Read static property: ClassName::$property or self::$property
                 if let (Some(Operand::Const(class_idx)), Some(Operand::Const(prop_idx))) =
-                    (&inst.operand1, &inst.operand2) {
-
+                    (&inst.operand1, &inst.operand2)
+                {
                     let class_name_val = &self.current_frame.constants[*class_idx];
                     let class_name = match &class_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for class name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
 
                     // Resolve 'self' to current class
                     let resolved_class = if class_name == "self" {
-                        self.current_class.as_ref()
-                            .ok_or_else(|| RuntimeError::new("'self' used outside class context".to_string(), inst.lineno))?
+                        self.current_class
+                            .as_ref()
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    "'self' used outside class context".to_string(),
+                                    inst.lineno,
+                                )
+                            })?
                             .clone()
                     } else {
                         class_name
@@ -875,7 +966,12 @@ impl ZendVM {
                     let prop_name_val = &self.current_frame.constants[*prop_idx];
                     let prop_name = match &prop_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for property name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for property name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
 
                     // Initialize static properties for class if not exists
@@ -884,7 +980,8 @@ impl ZendVM {
                     }
 
                     // Get static property value
-                    let value = self.static_properties
+                    let value = self
+                        .static_properties
                         .get(&resolved_class)
                         .and_then(|props| props.get(&prop_name))
                         .cloned()
@@ -905,18 +1002,28 @@ impl ZendVM {
             Opcode::InitStaticMethod => {
                 // Initialize static method call: ClassName::method() or self::method()
                 if let (Some(Operand::Const(class_idx)), Some(Operand::Const(method_idx))) =
-                    (&inst.operand1, &inst.operand2) {
-
+                    (&inst.operand1, &inst.operand2)
+                {
                     let class_name_val = &self.current_frame.constants[*class_idx];
                     let class_name = match &class_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for class name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
 
                     let method_name_val = &self.current_frame.constants[*method_idx];
                     let method_name = match &method_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for method name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for method name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
 
                     self.current_frame.pending_static_method_call = Some(PendingStaticMethodCall {
@@ -932,14 +1039,25 @@ impl ZendVM {
                 if let Some(static_call) = self.current_frame.pending_static_method_call.take() {
                     // Resolve 'self' to current class
                     let resolved_class = if static_call.class_name == "self" {
-                        self.current_class.as_ref()
-                            .ok_or_else(|| RuntimeError::new("'self' used outside class context".to_string(), inst.lineno))?
+                        self.current_class
+                            .as_ref()
+                            .ok_or_else(|| {
+                                RuntimeError::new(
+                                    "'self' used outside class context".to_string(),
+                                    inst.lineno,
+                                )
+                            })?
                             .clone()
                     } else {
                         static_call.class_name.clone()
                     };
 
-                    let result = self.call_static_method(&resolved_class, &static_call.method_name, static_call.args, inst.lineno)?;
+                    let result = self.call_static_method(
+                        &resolved_class,
+                        &static_call.method_name,
+                        static_call.args,
+                        inst.lineno,
+                    )?;
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, result);
                     }
@@ -1056,18 +1174,42 @@ impl ZendVM {
 
                     let result = match (&left.value, &right.value) {
                         (ZvalValue::Long(l), ZvalValue::Long(r)) => {
-                            if l < r { -1 } else if l > r { 1 } else { 0 }
+                            if l < r {
+                                -1
+                            } else if l > r {
+                                1
+                            } else {
+                                0
+                            }
                         }
                         (ZvalValue::Double(l), ZvalValue::Double(r)) => {
-                            if l < r { -1.0 as i64 } else if l > r { 1 } else { 0 }
+                            if l < r {
+                                -1.0 as i64
+                            } else if l > r {
+                                1
+                            } else {
+                                0
+                            }
                         }
                         (ZvalValue::Long(l), ZvalValue::Double(r)) => {
                             let l = *l as f64;
-                            if l < *r { -1 } else if l > *r { 1 } else { 0 }
+                            if l < *r {
+                                -1
+                            } else if l > *r {
+                                1
+                            } else {
+                                0
+                            }
                         }
                         (ZvalValue::Double(l), ZvalValue::Long(r)) => {
                             let r = *r as f64;
-                            if *l < r { -1 } else if *l > r { 1 } else { 0 }
+                            if *l < r {
+                                -1
+                            } else if *l > r {
+                                1
+                            } else {
+                                0
+                            }
                         }
                         (ZvalValue::String(l), ZvalValue::String(r)) => {
                             let l_str = l.borrow().val.clone();
@@ -1081,7 +1223,13 @@ impl ZendVM {
                         _ => {
                             let l = left.to_long();
                             let r = right.to_long();
-                            if l < r { -1 } else if l > r { 1 } else { 0 }
+                            if l < r {
+                                -1
+                            } else if l > r {
+                                1
+                            } else {
+                                0
+                            }
                         }
                     };
 
@@ -1098,10 +1246,10 @@ impl ZendVM {
                     let val = self.get_temp(*expr_idx, inst.lineno)?;
                     let type_tag = self.get_constant(*type_idx, inst.lineno)?.to_long();
                     let casted = match type_tag {
-                        0 => Zval::new_long(val.to_long()),       // (int)
-                        1 => Zval::new_double(val.to_double()),   // (float)
-                        2 => Zval::new_string(val.to_string()),   // (string)
-                        3 => Zval::new_bool(val.to_bool()),       // (bool)
+                        0 => Zval::new_long(val.to_long()),     // (int)
+                        1 => Zval::new_double(val.to_double()), // (float)
+                        2 => Zval::new_string(val.to_string()), // (string)
+                        3 => Zval::new_bool(val.to_bool()),     // (bool)
                         4 => {
                             // (array) — wrap scalar in array
                             match &val.value {
@@ -1144,7 +1292,10 @@ impl ZendVM {
 
             Opcode::IssetCheck => {
                 if let Some(Operand::Var(name)) = inst.operand1 {
-                    let is_set = self.current_frame.symbol_table.get(&name)
+                    let is_set = self
+                        .current_frame
+                        .symbol_table
+                        .get(&name)
                         .or_else(|| self.global_symbol_table.get(&name))
                         .map(|v| !matches!(v.value, ZvalValue::Null))
                         .unwrap_or(false);
@@ -1194,12 +1345,10 @@ impl ZendVM {
             Opcode::FetchConst => {
                 if let Some(Operand::Const(name_idx)) = inst.operand1 {
                     let name = self.get_constant(name_idx, inst.lineno)?.to_string();
-                    let value = self.user_constants.get(&name)
-                        .cloned()
-                        .unwrap_or_else(|| {
-                            // PHP uses the constant name as a string if undefined
-                            Zval::new_string(name)
-                        });
+                    let value = self.user_constants.get(&name).cloned().unwrap_or_else(|| {
+                        // PHP uses the constant name as a string if undefined
+                        Zval::new_string(name)
+                    });
                     if let Some(result_idx) = inst.result {
                         self.set_temp(result_idx, value);
                     }
@@ -1211,19 +1360,20 @@ impl ZendVM {
                     // Copy global variable value into local scope
                     // Check global_symbol_table first, then the top-level frame (call_stack[0])
                     // which is where top-level PHP variables are stored
-                    let val = self.global_symbol_table.get(&name).cloned()
-                        .or_else(|| {
-                            if !self.call_stack.is_empty() {
-                                self.call_stack[0].symbol_table.get(&name).cloned()
-                            } else {
-                                None
-                            }
-                        });
+                    let val = self.global_symbol_table.get(&name).cloned().or_else(|| {
+                        if !self.call_stack.is_empty() {
+                            self.call_stack[0].symbol_table.get(&name).cloned()
+                        } else {
+                            None
+                        }
+                    });
                     if let Some(val) = val {
                         self.current_frame.symbol_table.insert(name, val);
                     } else {
                         // If not in any global scope, initialize as null
-                        self.current_frame.symbol_table.insert(name, Zval::new_null());
+                        self.current_frame
+                            .symbol_table
+                            .insert(name, Zval::new_null());
                     }
                 }
             }
@@ -1315,13 +1465,19 @@ impl ZendVM {
 
     fn get_temp(&self, idx: u32, lineno: u32) -> Result<Zval, RuntimeError> {
         if self.debug {
-            eprintln!("[DEBUG] get_temp({}), temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
+            eprintln!(
+                "[DEBUG] get_temp({}), temp_vars.len()={}",
+                idx,
+                self.current_frame.temp_vars.len()
+            );
         }
         self.current_frame
             .temp_vars
             .get(idx as usize)
             .cloned()
-            .ok_or_else(|| RuntimeError::new(format!("Invalid temporary variable: T{}", idx), lineno))
+            .ok_or_else(|| {
+                RuntimeError::new(format!("Invalid temporary variable: T{}", idx), lineno)
+            })
     }
 
     fn get_constant(&self, idx: usize, lineno: u32) -> Result<Zval, RuntimeError> {
@@ -1335,7 +1491,11 @@ impl ZendVM {
     fn set_temp(&mut self, idx: u32, value: Zval) {
         let idx = idx as usize;
         if self.debug {
-            eprintln!("[DEBUG] set_temp({}) BEFORE, temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
+            eprintln!(
+                "[DEBUG] set_temp({}) BEFORE, temp_vars.len()={}",
+                idx,
+                self.current_frame.temp_vars.len()
+            );
         }
         if idx >= self.current_frame.temp_vars.len() {
             self.current_frame
@@ -1344,19 +1504,21 @@ impl ZendVM {
         }
         self.current_frame.temp_vars[idx] = value;
         if self.debug {
-            eprintln!("[DEBUG] set_temp({}) AFTER, temp_vars.len()={}", idx, self.current_frame.temp_vars.len());
+            eprintln!(
+                "[DEBUG] set_temp({}) AFTER, temp_vars.len()={}",
+                idx,
+                self.current_frame.temp_vars.len()
+            );
         }
     }
 
     fn add_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
-                match l.checked_add(*r) {
-                    Some(result) => Ok(Zval::new_long(result)),
-                    None => Ok(Zval::new_double(*l as f64 + *r as f64)),
-                }
-            }
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => match l.checked_add(*r) {
+                Some(result) => Ok(Zval::new_long(result)),
+                None => Ok(Zval::new_double(*l as f64 + *r as f64)),
+            },
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l + r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 + r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l + *r as f64)),
@@ -1374,12 +1536,10 @@ impl ZendVM {
     fn sub_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
-                match l.checked_sub(*r) {
-                    Some(result) => Ok(Zval::new_long(result)),
-                    None => Ok(Zval::new_double(*l as f64 - *r as f64)),
-                }
-            }
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => match l.checked_sub(*r) {
+                Some(result) => Ok(Zval::new_long(result)),
+                None => Ok(Zval::new_double(*l as f64 - *r as f64)),
+            },
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l - r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 - r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l - *r as f64)),
@@ -1397,12 +1557,10 @@ impl ZendVM {
     fn mul_values(&self, left: &Zval, right: &Zval) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
         match (&left.value, &right.value) {
-            (ZvalValue::Long(l), ZvalValue::Long(r)) => {
-                match l.checked_mul(*r) {
-                    Some(result) => Ok(Zval::new_long(result)),
-                    None => Ok(Zval::new_double(*l as f64 * *r as f64)),
-                }
-            }
+            (ZvalValue::Long(l), ZvalValue::Long(r)) => match l.checked_mul(*r) {
+                Some(result) => Ok(Zval::new_long(result)),
+                None => Ok(Zval::new_double(*l as f64 * *r as f64)),
+            },
             (ZvalValue::Double(l), ZvalValue::Double(r)) => Ok(Zval::new_double(l * r)),
             (ZvalValue::Long(l), ZvalValue::Double(r)) => Ok(Zval::new_double(*l as f64 * r)),
             (ZvalValue::Double(l), ZvalValue::Long(r)) => Ok(Zval::new_double(l * *r as f64)),
@@ -1433,7 +1591,13 @@ impl ZendVM {
         Ok(Zval::new_double(result))
     }
 
-    fn compare_values(&self, left: &Zval, right: &Zval, opcode: Opcode, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn compare_values(
+        &self,
+        left: &Zval,
+        right: &Zval,
+        opcode: Opcode,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         use crate::zend::types::ZvalValue;
 
         // Helper: compare two Zvals loosely (PHP == semantics)
@@ -1484,9 +1648,15 @@ impl ZendVM {
         let compare_order = |l: &Zval, r: &Zval| -> std::cmp::Ordering {
             match (&l.value, &r.value) {
                 (ZvalValue::Long(a), ZvalValue::Long(b)) => a.cmp(b),
-                (ZvalValue::Double(a), ZvalValue::Double(b)) => a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
-                (ZvalValue::Long(a), ZvalValue::Double(b)) => (*a as f64).partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal),
-                (ZvalValue::Double(a), ZvalValue::Long(b)) => a.partial_cmp(&(*b as f64)).unwrap_or(std::cmp::Ordering::Equal),
+                (ZvalValue::Double(a), ZvalValue::Double(b)) => {
+                    a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
+                }
+                (ZvalValue::Long(a), ZvalValue::Double(b)) => (*a as f64)
+                    .partial_cmp(b)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+                (ZvalValue::Double(a), ZvalValue::Long(b)) => a
+                    .partial_cmp(&(*b as f64))
+                    .unwrap_or(std::cmp::Ordering::Equal),
                 (ZvalValue::String(a), ZvalValue::String(b)) => {
                     let a_val = a.borrow().val.clone();
                     let b_val = b.borrow().val.clone();
@@ -1514,12 +1684,22 @@ impl ZendVM {
             Opcode::IsGreater => compare_order(left, right) == std::cmp::Ordering::Greater,
             Opcode::IsLessOrEqual => compare_order(left, right) != std::cmp::Ordering::Greater,
             Opcode::IsGreaterOrEqual => compare_order(left, right) != std::cmp::Ordering::Less,
-            _ => return Err(RuntimeError::new(format!("Unimplemented opcode: {:?}", opcode), lineno)),
+            _ => {
+                return Err(RuntimeError::new(
+                    format!("Unimplemented opcode: {:?}", opcode),
+                    lineno,
+                ))
+            }
         };
         Ok(Zval::new_bool(result))
     }
 
-    fn call_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn call_function(
+        &mut self,
+        name: &str,
+        args: Vec<Zval>,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         if self.debug {
             eprintln!("[DEBUG] call_function({}) START", name);
         }
@@ -1534,7 +1714,11 @@ impl ZendVM {
         }
 
         // Check if name is a variable holding a closure
-        let closure_val = self.current_frame.symbol_table.get(name).cloned()
+        let closure_val = self
+            .current_frame
+            .symbol_table
+            .get(name)
+            .cloned()
             .or_else(|| self.global_symbol_table.get(name).cloned());
 
         if let Some(ref zval) = closure_val {
@@ -1550,20 +1734,25 @@ impl ZendVM {
         }
 
         // User-defined function with namespace fallback
-        let func = self.resolve_function(name)
-            .ok_or_else(|| RuntimeError::new(format!("Call to undefined function {}()", name), lineno))?
+        let func = self
+            .resolve_function(name)
+            .ok_or_else(|| {
+                RuntimeError::new(format!("Call to undefined function {}()", name), lineno)
+            })?
             .clone();
 
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func.instructions;
-        new_frame.constants = func.constants;  // Set function's constants
+        new_frame.constants = func.constants; // Set function's constants
         new_frame.exception_table = func.exception_table;
 
         // Bind parameters
         for (i, param_name) in func.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
-                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+                new_frame
+                    .symbol_table
+                    .insert(param_name.clone(), arg.clone());
             }
         }
 
@@ -1575,13 +1764,23 @@ impl ZendVM {
         self.run()?;
 
         if self.debug {
-            eprintln!("[DEBUG] call_function({}) after run(), restoring frame", name);
+            eprintln!(
+                "[DEBUG] call_function({}) after run(), restoring frame",
+                name
+            );
         }
 
         // Get return value (before restoring frame)
-        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+        let return_value = self
+            .current_frame
+            .return_value
+            .clone()
+            .unwrap_or_else(|| Zval::new_null());
         if self.debug {
-            eprintln!("[DEBUG] call_function({}) return_value from function frame: {:?}", name, return_value);
+            eprintln!(
+                "[DEBUG] call_function({}) return_value from function frame: {:?}",
+                name, return_value
+            );
         }
 
         // Restore caller frame
@@ -1600,24 +1799,34 @@ impl ZendVM {
         }
 
         if self.debug {
-            eprintln!("[DEBUG] call_function({}) END, returning {:?}", name, return_value);
+            eprintln!(
+                "[DEBUG] call_function({}) END, returning {:?}",
+                name, return_value
+            );
         }
         Ok(return_value)
     }
 
-    fn call_method(&mut self, object: Zval, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn call_method(
+        &mut self,
+        object: Zval,
+        method_name: &str,
+        args: Vec<Zval>,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         // Get class name from object
         let class_name = if let ZvalValue::Object(obj_rc) = &object.value {
             obj_rc.borrow().class_name.clone()
         } else {
             return Err(RuntimeError::new(
                 format!("Type error: expected object, found {:?}", object.type_info),
-                lineno
+                lineno,
             ));
         };
 
         // Find the class definition with namespace fallback
-        let class_entry = self.resolve_class(&class_name)
+        let class_entry = self
+            .resolve_class(&class_name)
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1652,7 +1861,7 @@ impl ZendVM {
             }
             return Err(RuntimeError::new(
                 format!("Call to undefined method {}::{}", class_name, method_name),
-                lineno
+                lineno,
             ));
         }
 
@@ -1661,7 +1870,7 @@ impl ZendVM {
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
-        new_frame.constants = method.constants;  // Set method's constants
+        new_frame.constants = method.constants; // Set method's constants
         new_frame.exception_table = method.exception_table;
 
         // Bind $this variable
@@ -1680,7 +1889,9 @@ impl ZendVM {
         }
         for (i, param_name) in method.params.iter().enumerate() {
             if let Some(arg) = padded_args.get(i) {
-                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+                new_frame
+                    .symbol_table
+                    .insert(param_name.clone(), arg.clone());
             }
         }
 
@@ -1692,7 +1903,11 @@ impl ZendVM {
         self.run()?;
 
         // Get return value (before restoring frame)
-        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+        let return_value = self
+            .current_frame
+            .return_value
+            .clone()
+            .unwrap_or_else(|| Zval::new_null());
 
         // Restore caller frame
         if let Some(caller_frame) = self.call_stack.pop() {
@@ -1712,9 +1927,16 @@ impl ZendVM {
         Ok(return_value)
     }
 
-    fn call_static_method(&mut self, class_name: &str, method_name: &str, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn call_static_method(
+        &mut self,
+        class_name: &str,
+        method_name: &str,
+        args: Vec<Zval>,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         // Find the class definition with namespace fallback
-        let class_entry = self.resolve_class(class_name)
+        let class_entry = self
+            .resolve_class(class_name)
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), lineno))?
             .clone();
 
@@ -1722,7 +1944,11 @@ impl ZendVM {
         let mut method_found: Option<ClassMethod> = None;
 
         // First check current class
-        if let Some(m) = class_entry.methods.iter().find(|m| m.name == method_name && m.is_static) {
+        if let Some(m) = class_entry
+            .methods
+            .iter()
+            .find(|m| m.name == method_name && m.is_static)
+        {
             method_found = Some(m.clone());
         }
 
@@ -1731,7 +1957,11 @@ impl ZendVM {
         while method_found.is_none() && parent_class_name.is_some() {
             if let Some(parent_name) = &parent_class_name {
                 if let Some(parent_entry) = self.classes.get(parent_name).cloned() {
-                    if let Some(m) = parent_entry.methods.iter().find(|m| m.name == method_name && m.is_static) {
+                    if let Some(m) = parent_entry
+                        .methods
+                        .iter()
+                        .find(|m| m.name == method_name && m.is_static)
+                    {
                         method_found = Some(m.clone());
                         break;
                     }
@@ -1745,8 +1975,11 @@ impl ZendVM {
         // If method doesn't exist, return error
         if method_found.is_none() {
             return Err(RuntimeError::new(
-                format!("Call to undefined static method {}::{}", class_name, method_name),
-                lineno
+                format!(
+                    "Call to undefined static method {}::{}",
+                    class_name, method_name
+                ),
+                lineno,
             ));
         }
 
@@ -1755,13 +1988,15 @@ impl ZendVM {
         // Create new execution frame
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = method.instructions;
-        new_frame.constants = method.constants;  // Set method's constants
+        new_frame.constants = method.constants; // Set method's constants
         new_frame.exception_table = method.exception_table;
 
         // Bind parameters (no $this for static methods)
         for (i, param_name) in method.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
-                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+                new_frame
+                    .symbol_table
+                    .insert(param_name.clone(), arg.clone());
             }
         }
 
@@ -1775,7 +2010,11 @@ impl ZendVM {
         self.run()?;
 
         // Get return value (before restoring frame)
-        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+        let return_value = self
+            .current_frame
+            .return_value
+            .clone()
+            .unwrap_or_else(|| Zval::new_null());
 
         // Restore caller frame and class context
         if let Some(caller_frame) = self.call_stack.pop() {
@@ -1798,7 +2037,9 @@ impl ZendVM {
 
     fn initialize_static_properties(&mut self, class_name: &str) -> Result<(), RuntimeError> {
         // Find the class definition
-        let class_entry = self.classes.get(class_name)
+        let class_entry = self
+            .classes
+            .get(class_name)
             .ok_or_else(|| RuntimeError::new(format!("Class '{}' not found", class_name), 0))?
             .clone();
 
@@ -1808,18 +2049,27 @@ impl ZendVM {
         // Initialize static properties with their default values
         for prop in &class_entry.properties {
             if prop.is_static {
-                let default_value = prop.default_value.clone().unwrap_or_else(|| Zval::new_null());
+                let default_value = prop
+                    .default_value
+                    .clone()
+                    .unwrap_or_else(|| Zval::new_null());
                 static_props.insert(prop.name.clone(), default_value);
             }
         }
 
         // Store in VM
-        self.static_properties.insert(class_name.to_string(), static_props);
+        self.static_properties
+            .insert(class_name.to_string(), static_props);
 
         Ok(())
     }
 
-    fn call_closure(&mut self, closure: &ClosureValue, args: Vec<Zval>, _lineno: u32) -> Result<Zval, RuntimeError> {
+    fn call_closure(
+        &mut self,
+        closure: &ClosureValue,
+        args: Vec<Zval>,
+        _lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = closure.instructions.clone();
         new_frame.constants = closure.constants.clone();
@@ -1833,7 +2083,9 @@ impl ZendVM {
         // Bind parameters (can override captured vars if same name)
         for (i, param_name) in closure.params.iter().enumerate() {
             if let Some(arg) = args.get(i) {
-                new_frame.symbol_table.insert(param_name.clone(), arg.clone());
+                new_frame
+                    .symbol_table
+                    .insert(param_name.clone(), arg.clone());
             }
         }
 
@@ -1842,7 +2094,11 @@ impl ZendVM {
 
         self.run()?;
 
-        let return_value = self.current_frame.return_value.clone().unwrap_or_else(|| Zval::new_null());
+        let return_value = self
+            .current_frame
+            .return_value
+            .clone()
+            .unwrap_or_else(|| Zval::new_null());
 
         if let Some(caller_frame) = self.call_stack.pop() {
             self.current_frame = caller_frame;
@@ -1861,7 +2117,12 @@ impl ZendVM {
         Ok(return_value)
     }
 
-    fn call_closure_zval(&mut self, closure_zval: &Zval, args: Vec<Zval>, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn call_closure_zval(
+        &mut self,
+        closure_zval: &Zval,
+        args: Vec<Zval>,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         if let ZvalValue::Closure(closure_rc) = &closure_zval.value {
             let closure = closure_rc.borrow();
             self.call_closure(&closure, args, lineno)
@@ -1873,33 +2134,36 @@ impl ZendVM {
     fn call_user_function(
         &mut self,
         func_name: &str,
-        args: Vec<Zval>
+        args: Vec<Zval>,
     ) -> Result<Zval, RuntimeError> {
-        let func_entry = self.functions.get(func_name).cloned()
-            .ok_or_else(|| RuntimeError::new(
-                format!("Call to undefined function {}", func_name),
-                0
-            ))?;
+        let func_entry = self.functions.get(func_name).cloned().ok_or_else(|| {
+            RuntimeError::new(format!("Call to undefined function {}", func_name), 0)
+        })?;
 
         if args.len() != func_entry.params.len() {
             return Err(RuntimeError::new(
                 format!(
                     "{}() expects exactly {} parameters, {} given",
-                    func_name, func_entry.params.len(), args.len()
+                    func_name,
+                    func_entry.params.len(),
+                    args.len()
                 ),
-                0
+                0,
             ));
         }
 
         let mut new_frame = ExecutionFrame::new();
         new_frame.instructions = func_entry.instructions.clone();
-        new_frame.constants = func_entry.constants.clone();  // Set function's constants
+        new_frame.constants = func_entry.constants.clone(); // Set function's constants
 
         for (param_name, arg_val) in func_entry.params.iter().zip(args.iter()) {
-            new_frame.symbol_table.insert(param_name.clone(), arg_val.clone());
+            new_frame
+                .symbol_table
+                .insert(param_name.clone(), arg_val.clone());
         }
 
-        self.call_stack.push(std::mem::replace(&mut self.current_frame, new_frame));
+        self.call_stack
+            .push(std::mem::replace(&mut self.current_frame, new_frame));
 
         let result = self.run();
 
@@ -1907,35 +2171,35 @@ impl ZendVM {
         std::mem::swap(&mut self.current_frame, &mut called_frame);
 
         result?;
-        Ok(called_frame.return_value.unwrap_or_else(|| Zval::new_null()))
+        Ok(called_frame
+            .return_value
+            .unwrap_or_else(|| Zval::new_null()))
     }
 
     /// Look up an entry in a HashMap, falling back to the unqualified name
     /// if the fully-qualified name contains a namespace separator (`\`).
     /// This enables global fallback for built-in classes and functions.
     fn resolve_class<'a>(&'a self, name: &str) -> Option<&'a ClassEntry> {
-        self.classes.get(name)
-            .or_else(|| {
-                if name.contains('\\') {
-                    let short_name = name.rsplit('\\').next().unwrap_or(name);
-                    self.classes.get(short_name)
-                } else {
-                    None
-                }
-            })
+        self.classes.get(name).or_else(|| {
+            if name.contains('\\') {
+                let short_name = name.rsplit('\\').next().unwrap_or(name);
+                self.classes.get(short_name)
+            } else {
+                None
+            }
+        })
     }
 
     /// Look up a function entry, falling back to unqualified name for namespace support.
     fn resolve_function<'a>(&'a self, name: &str) -> Option<&'a FunctionEntry> {
-        self.functions.get(name)
-            .or_else(|| {
-                if name.contains('\\') {
-                    let short_name = name.rsplit('\\').next().unwrap_or(name);
-                    self.functions.get(short_name)
-                } else {
-                    None
-                }
-            })
+        self.functions.get(name).or_else(|| {
+            if name.contains('\\') {
+                let short_name = name.rsplit('\\').next().unwrap_or(name);
+                self.functions.get(short_name)
+            } else {
+                None
+            }
+        })
     }
 
     /// Execute an include/require operation: read file, compile, register definitions, and execute.
@@ -1945,9 +2209,15 @@ impl ZendVM {
     /// - `INCLUDE_TYPE_INCLUDE_ONCE` (1): include_once
     /// - `INCLUDE_TYPE_REQUIRE` (2): require
     /// - `INCLUDE_TYPE_REQUIRE_ONCE` (3): require_once
-    fn execute_include(&mut self, file_path_raw: &str, type_val: i64, lineno: u32) -> Result<Zval, RuntimeError> {
+    fn execute_include(
+        &mut self,
+        file_path_raw: &str,
+        type_val: i64,
+        lineno: u32,
+    ) -> Result<Zval, RuntimeError> {
         let is_require = type_val == INCLUDE_TYPE_REQUIRE || type_val == INCLUDE_TYPE_REQUIRE_ONCE;
-        let is_once = type_val == INCLUDE_TYPE_INCLUDE_ONCE || type_val == INCLUDE_TYPE_REQUIRE_ONCE;
+        let is_once =
+            type_val == INCLUDE_TYPE_INCLUDE_ONCE || type_val == INCLUDE_TYPE_REQUIRE_ONCE;
 
         let resolved_path = self.resolve_include_path(file_path_raw);
 
@@ -1962,8 +2232,10 @@ impl ZendVM {
             Err(err) => {
                 if is_require {
                     return Err(RuntimeError::new(
-                        format!("require(): Failed opening required '{}' (resolved to '{}'): {}",
-                            file_path_raw, resolved_path, err),
+                        format!(
+                            "require(): Failed opening required '{}' (resolved to '{}'): {}",
+                            file_path_raw, resolved_path, err
+                        ),
                         lineno,
                     ));
                 } else {
@@ -2008,7 +2280,10 @@ impl ZendVM {
 
         self.run()?;
 
-        let return_value = self.current_frame.return_value.clone()
+        let return_value = self
+            .current_frame
+            .return_value
+            .clone()
             .unwrap_or_else(|| Zval::new_bool(true));
         let included_symbols = self.current_frame.symbol_table.clone();
 
@@ -2057,21 +2332,28 @@ impl ZendVM {
                 .unwrap_or_else(|| Path::new("."));
             let resolved = script_dir.join(path);
             // Canonicalize if possible, otherwise use joined path
-            resolved.canonicalize()
+            resolved
+                .canonicalize()
                 .unwrap_or(resolved)
                 .to_string_lossy()
                 .to_string()
         } else {
             // No script path, resolve relative to CWD
             let resolved = PathBuf::from(path);
-            resolved.canonicalize()
+            resolved
+                .canonicalize()
                 .unwrap_or(resolved)
                 .to_string_lossy()
                 .to_string()
         }
     }
 
-    fn call_builtin_function(&mut self, name: &str, args: Vec<Zval>, lineno: u32) -> Result<Option<Zval>, RuntimeError> {
+    fn call_builtin_function(
+        &mut self,
+        name: &str,
+        args: Vec<Zval>,
+        lineno: u32,
+    ) -> Result<Option<Zval>, RuntimeError> {
         // First, try to call pure builtin functions from the builtins module
         if let Some(result) = builtins::call_builtin(name, args.clone(), lineno)? {
             return Ok(Some(result));
@@ -2098,7 +2380,7 @@ impl ZendVM {
                 if args.len() != 2 {
                     return Err(RuntimeError::new(
                         "array_map() expects exactly 2 parameters".to_string(),
-                        lineno
+                        lineno,
                     ));
                 }
 
@@ -2107,10 +2389,13 @@ impl ZendVM {
                 let func_name = if !is_closure {
                     match &callback.value {
                         ZvalValue::String(s) => Some(s.borrow().val.clone()),
-                        _ => return Err(RuntimeError::new(
-                            "array_map() expects parameter 1 to be a valid callback".to_string(),
-                            lineno
-                        )),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "array_map() expects parameter 1 to be a valid callback"
+                                    .to_string(),
+                                lineno,
+                            ))
+                        }
                     }
                 } else {
                     None
@@ -2118,16 +2403,25 @@ impl ZendVM {
 
                 let array = match &args[1].value {
                     ZvalValue::Array(arr) => arr.clone(),
-                    _ => return Err(RuntimeError::new(
-                        "array_map() expects parameter 2 to be array".to_string(),
-                        lineno
-                    )),
+                    _ => {
+                        return Err(RuntimeError::new(
+                            "array_map() expects parameter 2 to be array".to_string(),
+                            lineno,
+                        ))
+                    }
                 };
 
-                if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
+                if !is_closure
+                    && !self
+                        .functions
+                        .contains_key(func_name.as_ref().unwrap().as_str())
+                {
                     return Err(RuntimeError::new(
-                        format!("array_map(): callback function '{}' not found", func_name.as_ref().unwrap()),
-                        lineno
+                        format!(
+                            "array_map(): callback function '{}' not found",
+                            func_name.as_ref().unwrap()
+                        ),
+                        lineno,
                     ));
                 }
 
@@ -2136,7 +2430,11 @@ impl ZendVM {
                 // Collect all values first to avoid borrow issues
                 let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
                     let arr_ref = array.borrow();
-                    arr_ref.elements.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                    arr_ref
+                        .elements
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect()
                 };
 
                 // Now call the function for each value
@@ -2156,16 +2454,18 @@ impl ZendVM {
                 if args.is_empty() || args.len() > 2 {
                     return Err(RuntimeError::new(
                         "array_filter() expects 1 or 2 parameters".to_string(),
-                        lineno
+                        lineno,
                     ));
                 }
 
                 let array = match &args[0].value {
                     ZvalValue::Array(arr) => arr.clone(),
-                    _ => return Err(RuntimeError::new(
-                        "array_filter() expects parameter 1 to be array".to_string(),
-                        lineno
-                    )),
+                    _ => {
+                        return Err(RuntimeError::new(
+                            "array_filter() expects parameter 1 to be array".to_string(),
+                            lineno,
+                        ))
+                    }
                 };
 
                 let mut result = crate::zend::types::ZendArray::new();
@@ -2185,26 +2485,40 @@ impl ZendVM {
                     let func_name = if !is_closure {
                         match &callback.value {
                             ZvalValue::String(s) => Some(s.borrow().val.clone()),
-                            _ => return Err(RuntimeError::new(
-                                "array_filter() expects parameter 2 to be a valid callback".to_string(),
-                                lineno
-                            )),
+                            _ => {
+                                return Err(RuntimeError::new(
+                                    "array_filter() expects parameter 2 to be a valid callback"
+                                        .to_string(),
+                                    lineno,
+                                ))
+                            }
                         }
                     } else {
                         None
                     };
 
-                    if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
+                    if !is_closure
+                        && !self
+                            .functions
+                            .contains_key(func_name.as_ref().unwrap().as_str())
+                    {
                         return Err(RuntimeError::new(
-                            format!("array_filter(): callback function '{}' not found", func_name.as_ref().unwrap()),
-                            lineno
+                            format!(
+                                "array_filter(): callback function '{}' not found",
+                                func_name.as_ref().unwrap()
+                            ),
+                            lineno,
                         ));
                     }
 
                     // Collect all values first to avoid borrow issues
                     let values: Vec<(crate::zend::types::ArrayKey, Zval)> = {
                         let arr_ref = array.borrow();
-                        arr_ref.elements.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+                        arr_ref
+                            .elements
+                            .iter()
+                            .map(|(k, v)| (k.clone(), v.clone()))
+                            .collect()
                     };
 
                     for (key, val) in values {
@@ -2226,16 +2540,18 @@ impl ZendVM {
                 if args.len() < 2 || args.len() > 3 {
                     return Err(RuntimeError::new(
                         "array_reduce() expects 2 or 3 parameters".to_string(),
-                        lineno
+                        lineno,
                     ));
                 }
 
                 let array = match &args[0].value {
                     ZvalValue::Array(arr) => arr.clone(),
-                    _ => return Err(RuntimeError::new(
-                        "array_reduce() expects parameter 1 to be array".to_string(),
-                        lineno
-                    )),
+                    _ => {
+                        return Err(RuntimeError::new(
+                            "array_reduce() expects parameter 1 to be array".to_string(),
+                            lineno,
+                        ))
+                    }
                 };
 
                 let callback = args[1].clone();
@@ -2243,19 +2559,29 @@ impl ZendVM {
                 let func_name = if !is_closure {
                     match &callback.value {
                         ZvalValue::String(s) => Some(s.borrow().val.clone()),
-                        _ => return Err(RuntimeError::new(
-                            "array_reduce() expects parameter 2 to be a valid callback".to_string(),
-                            lineno
-                        )),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "array_reduce() expects parameter 2 to be a valid callback"
+                                    .to_string(),
+                                lineno,
+                            ))
+                        }
                     }
                 } else {
                     None
                 };
 
-                if !is_closure && !self.functions.contains_key(func_name.as_ref().unwrap().as_str()) {
+                if !is_closure
+                    && !self
+                        .functions
+                        .contains_key(func_name.as_ref().unwrap().as_str())
+                {
                     return Err(RuntimeError::new(
-                        format!("array_reduce(): callback function '{}' not found", func_name.as_ref().unwrap()),
-                        lineno
+                        format!(
+                            "array_reduce(): callback function '{}' not found",
+                            func_name.as_ref().unwrap()
+                        ),
+                        lineno,
                     ));
                 }
 
@@ -2277,7 +2603,7 @@ impl ZendVM {
                     } else {
                         self.call_user_function(
                             func_name.as_ref().unwrap(),
-                            vec![accumulator, val]
+                            vec![accumulator, val],
                         )?
                     };
                 }
@@ -2317,14 +2643,22 @@ impl ZendVM {
             // usort($arr, $callback) - Sort array with user comparison function
             "usort" => {
                 if args.len() != 2 {
-                    return Err(RuntimeError::new("usort() expects exactly 2 parameters".to_string(), lineno));
+                    return Err(RuntimeError::new(
+                        "usort() expects exactly 2 parameters".to_string(),
+                        lineno,
+                    ));
                 }
                 let callback = args[1].clone();
                 let is_closure = matches!(&callback.value, ZvalValue::Closure(_));
                 let func_name = if !is_closure {
                     match &callback.value {
                         ZvalValue::String(s) => Some(s.borrow().val.clone()),
-                        _ => return Err(RuntimeError::new("usort() expects parameter 2 to be a valid callback".to_string(), lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "usort() expects parameter 2 to be a valid callback".to_string(),
+                                lineno,
+                            ))
+                        }
                     }
                 } else {
                     None
@@ -2342,9 +2676,16 @@ impl ZendVM {
                     for i in 0..len {
                         for j in 0..len - 1 - i {
                             let cmp_result = if is_closure {
-                                self.call_closure_zval(&callback, vec![elements[j].1.clone(), elements[j + 1].1.clone()], lineno)?
+                                self.call_closure_zval(
+                                    &callback,
+                                    vec![elements[j].1.clone(), elements[j + 1].1.clone()],
+                                    lineno,
+                                )?
                             } else {
-                                self.call_user_function(func_name.as_ref().unwrap(), vec![elements[j].1.clone(), elements[j + 1].1.clone()])?
+                                self.call_user_function(
+                                    func_name.as_ref().unwrap(),
+                                    vec![elements[j].1.clone(), elements[j + 1].1.clone()],
+                                )?
                             };
                             if cmp_result.to_long() > 0 {
                                 elements.swap(j, j + 1);
@@ -2361,10 +2702,13 @@ impl ZendVM {
                     arr_ref.next_index = arr_ref.elements.len();
                     return Ok(Some(Zval::new_bool(true)));
                 }
-                Err(RuntimeError::new("usort() expects parameter 1 to be array".to_string(), lineno))
+                Err(RuntimeError::new(
+                    "usort() expects parameter 1 to be array".to_string(),
+                    lineno,
+                ))
             }
 
-            _ => Ok(None) // Not a builtin function
+            _ => Ok(None), // Not a builtin function
         }
     }
 }
