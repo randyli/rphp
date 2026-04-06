@@ -320,8 +320,11 @@ impl Parser {
     fn parse_class_declaration(&mut self) -> Result<Statement, ParseError> {
         let line = self.current_token().line as u32;
         let column = self.current_token().column as u32;
+        // Parse attributes before the class (they appear before 'class' keyword)
+        let attrs = self.parse_optional_attributes()?;
+        // Check that class keyword follows
         self.advance(); // consume 'class'
-        self.parse_class_declaration_inner(false, line, column)
+        self.parse_class_declaration_inner(false, line, column, attrs)
     }
 
     /// Shared class parser for both regular and abstract classes.
@@ -331,6 +334,7 @@ impl Parser {
         is_abstract: bool,
         line: u32,
         column: u32,
+        _attributes: Vec<Attribute>,
     ) -> Result<Statement, ParseError> {
         let name = match &self.current_token().token_type {
             TokenType::Identifier(n) => {
@@ -415,6 +419,9 @@ impl Parser {
                 false
             };
 
+            // Parse attributes for this member
+            let member_attrs = self.parse_optional_attributes()?;
+
             let visibility = self.parse_visibility_modifier()?;
 
             // Check for 'static' modifier
@@ -447,6 +454,7 @@ impl Parser {
                 is_static,
                 is_abstract,
                 is_readonly,
+                member_attrs,
                 &mut properties,
                 &mut methods,
             )?;
@@ -1129,7 +1137,11 @@ impl Parser {
                                 self.advance();
                                 name
                             }
-                            _ => return Err(self.error("Expected method or constant name after '::'")),
+                            _ => {
+                                return Err(
+                                    self.error("Expected method or constant name after '::'")
+                                )
+                            }
                         };
 
                         // Check if followed by '(' - then it's a method call
@@ -1818,6 +1830,7 @@ impl Parser {
                             default_value,
                             visibility,
                             is_readonly,
+                            attributes: Vec::new(), // TODO: parse attributes before params
                         });
                     }
                     _ => return Err(self.error("Expected parameter name")),
@@ -1831,6 +1844,69 @@ impl Parser {
         }
         self.consume(&TokenType::CloseParen, "Expected ')' after parameters")?;
         Ok(params)
+    }
+
+    /// Parse a single attribute: ClassName(args) or just ClassName
+    fn parse_attribute(&mut self) -> Result<Attribute, ParseError> {
+        let class_name =
+            if let TokenType::Identifier(name) = &self.current_token().token_type.clone() {
+                let n = name.clone();
+                self.advance();
+                n
+            } else {
+                return Err(self.error("Expected attribute class name"));
+            };
+
+        let mut args = Vec::new();
+        if self.match_token(&TokenType::OpenParen) {
+            self.advance(); // consume '('
+            if !self.match_token(&TokenType::CloseParen) {
+                loop {
+                    args.push(self.parse_expression()?);
+                    if !self.match_token(&TokenType::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+            }
+            self.consume(
+                &TokenType::CloseParen,
+                "Expected ')' after attribute arguments",
+            )?;
+        }
+
+        Ok(Attribute { class_name, args })
+    }
+
+    /// Parse attribute list: #[Attr1, Attr2(args), ...]
+    /// Returns Vec of parsed attributes. Consumes through the closing ']'.
+    fn parse_attribute_list(&mut self) -> Result<Vec<Attribute>, ParseError> {
+        // HashOpen already consumed, now we're at the first attribute
+        let mut attrs = Vec::new();
+        loop {
+            attrs.push(self.parse_attribute()?);
+            if self.match_token(&TokenType::Comma) {
+                self.advance(); // consume ','
+            } else {
+                break;
+            }
+        }
+        self.consume(
+            &TokenType::CloseBracket,
+            "Expected ']' after attribute list",
+        )?;
+        Ok(attrs)
+    }
+
+    /// Parse optional attribute lists before a declaration.
+    /// Returns all attributes found (multiple #[...] lines are allowed).
+    fn parse_optional_attributes(&mut self) -> Result<Vec<Attribute>, ParseError> {
+        let mut attrs = Vec::new();
+        while self.match_token(&TokenType::HashOpen) {
+            self.advance(); // consume '#['
+            attrs.extend(self.parse_attribute_list()?);
+        }
+        Ok(attrs)
     }
 
     /// Parse an optional return type declaration after `)`: `: type`
@@ -1872,6 +1948,7 @@ impl Parser {
         is_static: bool,
         is_abstract: bool,
         is_readonly: bool,
+        attributes: Vec<Attribute>,
         properties: &mut Vec<Property>,
         methods: &mut Vec<Method>,
     ) -> Result<(), ParseError> {
@@ -1919,6 +1996,7 @@ impl Parser {
                 params,
                 return_type,
                 body,
+                attributes,
             });
         } else if let TokenType::Variable(var_name) = &self.current_token().token_type {
             // Parse property
@@ -1944,6 +2022,7 @@ impl Parser {
                 name: prop_name,
                 type_decl,
                 default_value,
+                attributes,
             });
         } else {
             return Err(self.error("Expected method or property declaration"));
@@ -2030,9 +2109,10 @@ impl Parser {
     fn parse_abstract_class_declaration(&mut self) -> Result<Statement, ParseError> {
         let line = self.current_token().line as u32;
         let column = self.current_token().column as u32;
+        let attrs = self.parse_optional_attributes()?;
         self.advance(); // consume 'abstract'
         self.consume(&TokenType::Class, "Expected 'class' after 'abstract'")?;
-        self.parse_class_declaration_inner(true, line, column)
+        self.parse_class_declaration_inner(true, line, column, attrs)
     }
 
     /// Parse interface declaration
@@ -2190,6 +2270,7 @@ impl Parser {
                     params,
                     return_type,
                     body,
+                    attributes: Vec::new(),
                 });
             } else {
                 // Property: [type] $name [= default];
@@ -2219,6 +2300,7 @@ impl Parser {
                         name: prop_name,
                         type_decl,
                         default_value,
+                        attributes: Vec::new(),
                     });
                 } else {
                     return Err(ParseError::UnexpectedToken {
@@ -2287,10 +2369,7 @@ impl Parser {
             }
         }
 
-        self.consume(
-            &TokenType::OpenBrace,
-            "Expected '{' after enum name",
-        )?;
+        self.consume(&TokenType::OpenBrace, "Expected '{' after enum name")?;
 
         let mut cases = Vec::new();
         while !self.check(&TokenType::CloseBrace) && !self.is_at_end() {
@@ -2322,7 +2401,10 @@ impl Parser {
                 None
             };
 
-            cases.push(EnumCase { name: case_name, value });
+            cases.push(EnumCase {
+                name: case_name,
+                value,
+            });
             self.consume(&TokenType::Semicolon, "Expected ';' after enum case")?;
         }
 

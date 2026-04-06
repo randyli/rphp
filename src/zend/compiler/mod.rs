@@ -769,8 +769,10 @@ impl Compiler {
                 is_readonly: param.is_readonly,
                 default_value: param.default_value.as_ref().map(|e| {
                     // Evaluate constant default value at compile time
-                    self.eval_constant_expr(e).unwrap_or_else(|| Zval::new_null())
+                    self.eval_constant_expr(e)
+                        .unwrap_or_else(|| Zval::new_null())
                 }),
+                attributes: Vec::new(), // TODO: pass through from param attributes
             });
         }
 
@@ -778,7 +780,10 @@ impl Compiler {
 
         // Inject $this->prop = $param code into __construct for promoted properties
         if !promoted_props.is_empty() {
-            if let Some(ctor) = compiled_methods.iter_mut().find(|m| m.name == "__construct") {
+            if let Some(ctor) = compiled_methods
+                .iter_mut()
+                .find(|m| m.name == "__construct")
+            {
                 let temps_per_prop = 2u32; // this_tmp + val_tmp
                 let total_temps = (promoted_props.len() as u32) * temps_per_prop;
                 let init_instr_count = promoted_props.len() * 3; // 3 instructions per prop
@@ -954,6 +959,7 @@ impl Compiler {
                 is_static: false,
                 is_readonly: true,
                 default_value: None,
+                attributes: Vec::new(),
             });
         }
 
@@ -1000,6 +1006,7 @@ impl Compiler {
             instructions: ctor_instrs,
             constants: ctor_constants,
             exception_table: Vec::new(),
+            attributes: Vec::new(),
         });
 
         // getValue() method for backed enums
@@ -1016,9 +1023,7 @@ impl Compiler {
                     .with_operand2(Operand::Const(0))
                     .with_result(1),
             );
-            get_value_instrs.push(
-                Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)),
-            );
+            get_value_instrs.push(Instruction::new(Opcode::Return).with_operand1(Operand::Tmp(1)));
             methods.push(ClassMethod {
                 name: "getValue".to_string(),
                 visibility: Visibility::Public,
@@ -1027,6 +1032,7 @@ impl Compiler {
                 instructions: get_value_instrs,
                 constants: vec![Zval::new_string("value".to_string())],
                 exception_table: Vec::new(),
+                attributes: Vec::new(),
             });
         }
 
@@ -1035,7 +1041,8 @@ impl Compiler {
         for case in cases {
             let case_value = if let Some(ref expr) = case.value {
                 // Evaluate the case value expression at compile time
-                self.eval_constant_expr(expr).unwrap_or_else(|| Zval::new_null())
+                self.eval_constant_expr(expr)
+                    .unwrap_or_else(|| Zval::new_null())
             } else {
                 Zval::new_null()
             };
@@ -1601,7 +1608,10 @@ impl Compiler {
 
                 Ok(result_tmp)
             }
-            ExprKind::ClassConst { class_name, const_name } => {
+            ExprKind::ClassConst {
+                class_name,
+                const_name,
+            } => {
                 // Class constant or enum case access: ClassName::CONST or EnumName::Case
                 let resolved_class = self.resolve_name(class_name);
                 let class_idx = self.add_constant(Zval::new_string(resolved_class));
@@ -2277,6 +2287,7 @@ impl Compiler {
                             name: param.name.clone(),
                             type_decl: param.type_decl.clone(),
                             default_value: param.default_value.clone(),
+                            attributes: Vec::new(),
                         };
                         result.push((param.clone(), ast_prop));
                     }
@@ -2339,6 +2350,11 @@ impl Compiler {
                 is_static: prop.is_static,
                 is_readonly: prop.is_readonly,
                 default_value,
+                attributes: prop
+                    .attributes
+                    .iter()
+                    .map(|a| a.class_name.clone())
+                    .collect(),
             });
         }
         Ok(compiled)
@@ -2365,6 +2381,11 @@ impl Compiler {
                 instructions: method_compiler.instructions,
                 constants: method_compiler.constants,
                 exception_table: method_compiler.exception_table,
+                attributes: method
+                    .attributes
+                    .iter()
+                    .map(|a| a.class_name.clone())
+                    .collect(),
             });
         }
         Ok(compiled)
@@ -2576,7 +2597,9 @@ fn collect_variables_from_statement(stmt: &Statement, vars: &mut Vec<String>) {
         StatementKind::Class { .. } => {
             // Don't recurse into class definitions
         }
-        StatementKind::Interface { .. } | StatementKind::Trait { .. } | StatementKind::Enum { .. } => {
+        StatementKind::Interface { .. }
+        | StatementKind::Trait { .. }
+        | StatementKind::Enum { .. } => {
             // Don't recurse into interface/trait/enum definitions
         }
         StatementKind::NamespaceDecl { .. } | StatementKind::UseImport { .. } => {

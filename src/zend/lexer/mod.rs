@@ -333,8 +333,15 @@ impl Lexer {
             '0'..='9' => self.scan_number()?,
             'a'..='z' | 'A'..='Z' | '_' => self.scan_identifier_or_keyword()?,
             '#' => {
-                self.skip_line_comment();
-                return self.next_token();
+                self.advance();
+                // Check for attribute syntax: #[
+                if !self.is_at_end() && self.peek_char() == '[' {
+                    self.advance();
+                    TokenType::HashOpen
+                } else {
+                    self.skip_line_comment();
+                    return self.next_token();
+                }
             }
             '\\' => {
                 self.advance();
@@ -351,6 +358,14 @@ impl Lexer {
             '\0'
         } else {
             self.input[self.position]
+        }
+    }
+
+    fn peek_char(&self) -> char {
+        if self.position + 1 >= self.input.len() {
+            '\0'
+        } else {
+            self.input[self.position + 1]
         }
     }
 

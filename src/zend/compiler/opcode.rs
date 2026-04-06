@@ -188,6 +188,7 @@ pub struct ClassProperty {
     pub is_static: bool,
     pub is_readonly: bool,
     pub default_value: Option<Zval>,
+    pub attributes: Vec<String>, // Simplified: just attribute class names
 }
 
 /// Class method
@@ -200,6 +201,7 @@ pub struct ClassMethod {
     pub instructions: Vec<Instruction>,
     pub constants: Vec<Zval>,
     pub exception_table: Vec<ExceptionTableEntry>,
+    pub attributes: Vec<String>, // Simplified: just attribute class names
 }
 
 /// Class entry

@@ -1,14 +1,14 @@
 use super::builtins;
 use super::{WebContext, WebResponse};
 use crate::error::RuntimeError;
+use crate::zend::ast::Visibility;
 use crate::zend::compiler::opcode::{ClosureData, ExceptionTableEntry};
 use crate::zend::compiler::{
     ClassEntry, ClassMethod, CompiledScript, FunctionEntry, Instruction, Opcode, Operand,
     FOREACH_INDEX_PREFIX,
 };
 use crate::zend::types::zval::ClosureValue;
-use crate::zend::types::{ArrayKey, Zval, ZvalValue, ZendObject};
-use crate::zend::ast::Visibility;
+use crate::zend::types::{ArrayKey, ZendObject, Zval, ZvalValue};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -247,6 +247,7 @@ impl ZendVM {
                     is_static: false,
                     is_readonly: false,
                     default_value: Some(Zval::new_string("".to_string())),
+                    attributes: Vec::new(),
                 },
                 ClassProperty {
                     name: "code".to_string(),
@@ -254,6 +255,7 @@ impl ZendVM {
                     is_static: false,
                     is_readonly: false,
                     default_value: Some(Zval::new_long(0)),
+                    attributes: Vec::new(),
                 },
             ],
             methods: vec![
@@ -294,6 +296,7 @@ impl ZendVM {
                         Zval::new_string("code".to_string()),
                     ],
                     exception_table: Vec::new(),
+                    attributes: Vec::new(),
                 },
                 // getMessage()
                 ClassMethod {
@@ -313,6 +316,7 @@ impl ZendVM {
                     ],
                     constants: vec![Zval::new_string("message".to_string())],
                     exception_table: Vec::new(),
+                    attributes: Vec::new(),
                 },
                 // getCode()
                 ClassMethod {
@@ -332,6 +336,7 @@ impl ZendVM {
                     ],
                     constants: vec![Zval::new_string("code".to_string())],
                     exception_table: Vec::new(),
+                    attributes: Vec::new(),
                 },
             ],
             enum_cases: Vec::new(),
@@ -1125,27 +1130,44 @@ impl ZendVM {
 
             Opcode::FetchClassConst => {
                 // Fetch class constant or enum case: ClassName::CONST or EnumName::Case
-                if let (Some(Operand::Const(class_idx)), Some(Operand::Const(const_idx)), Some(result_idx)) =
-                    (&inst.operand1, &inst.operand2, inst.result)
+                if let (
+                    Some(Operand::Const(class_idx)),
+                    Some(Operand::Const(const_idx)),
+                    Some(result_idx),
+                ) = (&inst.operand1, &inst.operand2, inst.result)
                 {
                     let class_name_val = &self.current_frame.constants[*class_idx];
                     let class_name = match &class_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for class name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for class name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
                     let const_name_val = &self.current_frame.constants[*const_idx];
                     let const_name = match &const_name_val.value {
                         ZvalValue::String(s) => s.borrow().val.clone(),
-                        _ => return Err(RuntimeError::new("Expected string for constant name".to_string(), inst.lineno)),
+                        _ => {
+                            return Err(RuntimeError::new(
+                                "Expected string for constant name".to_string(),
+                                inst.lineno,
+                            ))
+                        }
                     };
 
                     // Check if it's an enum class and the const_name is a case
                     if let Some(class_entry) = self.classes.get(&class_name) {
                         // For now, treat enum cases specially - check if class looks like an enum (has __construct as private)
-                        let is_enum = class_entry.methods.iter().any(|m| m.name == "__construct" && m.visibility == Visibility::Private);
+                        let is_enum = class_entry.methods.iter().any(|m| {
+                            m.name == "__construct" && m.visibility == Visibility::Private
+                        });
                         if is_enum {
                             // Look up case value from enum_cases
-                            let case_value = class_entry.enum_cases.iter()
+                            let case_value = class_entry
+                                .enum_cases
+                                .iter()
                                 .find(|(name, _)| name == &const_name)
                                 .map(|(_, v)| v.clone())
                                 .unwrap_or_else(|| Zval::new_null());
@@ -1154,7 +1176,9 @@ impl ZendVM {
                             let obj_rc = Rc::new(RefCell::new(ZendObject::new(class_name.clone())));
                             let mut obj_ref = obj_rc.borrow_mut();
                             // Store case name as a property for identification
-                            obj_ref.properties.insert("name".to_string(), Zval::new_string(const_name.clone()));
+                            obj_ref
+                                .properties
+                                .insert("name".to_string(), Zval::new_string(const_name.clone()));
                             // Store case value for backed enums
                             if let ZvalValue::Null = &case_value.value {
                                 // pure enum case, no value to store

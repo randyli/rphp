@@ -123,6 +123,7 @@ pub struct Property {
     pub name: String,
     pub type_decl: Option<TypeDeclaration>,
     pub default_value: Option<Expr>,
+    pub attributes: Vec<Attribute>,
 }
 
 /// Class method
@@ -135,6 +136,7 @@ pub struct Method {
     pub params: Vec<Parameter>,
     pub return_type: Option<TypeDeclaration>,
     pub body: Vec<Statement>, // Empty for abstract methods
+    pub attributes: Vec<Attribute>,
 }
 
 /// Interface method (always abstract, always public)
@@ -197,7 +199,8 @@ pub struct Parameter {
     pub default_value: Option<Expr>,
     // For constructor property promotion:
     pub visibility: Option<Visibility>, // Some(...) = promoted property
-    pub is_readonly: bool,             // readonly promoted property
+    pub is_readonly: bool,              // readonly promoted property
+    pub attributes: Vec<Attribute>,
 }
 
 /// Expression types
@@ -434,4 +437,11 @@ pub enum BackedType {
 pub struct EnumCase {
     pub name: String,
     pub value: Option<Expr>, // None for pure enum case, Some(expr) for backed enum
+}
+
+/// Attribute: #[ClassName(args)]
+#[derive(Debug, Clone)]
+pub struct Attribute {
+    pub class_name: String,
+    pub args: Vec<Expr>,
 }

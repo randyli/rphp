@@ -118,6 +118,7 @@ pub enum TokenType {
     Question,     // ?
     Colon,        // :
     Dollar,       // $
+    HashOpen,     // #[ for attributes (PHP 8)
 
     // Identifiers and variables
     Identifier(String),
