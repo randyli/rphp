@@ -16,8 +16,7 @@ if ($method === "POST") {
 
     if (strlen($username) < 1) {
         $error = "Please enter your username.";
-    }
-    if (strlen($password) < 1) {
+    } elseif (strlen($password) < 1) {
         $error = "Please enter your password.";
     }
 

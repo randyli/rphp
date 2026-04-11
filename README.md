@@ -11,8 +11,9 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ Compilation (AST to bytecode/opcodes)
 - ✅ Virtual machine execution engine
 - ✅ Basic type system (Zval)
-- ✅ Extension system architecture
+- ✅ Extension system architecture (SQLite, MySQL)
 - ✅ CLI SAPI
+- ✅ Web server SAPI (axum-based, `rphp serve`)
 
 ## Currently Supported Features
 
@@ -42,9 +43,13 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ **Arrow functions**: `fn($x) => $x * 2` (PHP 7.4+)
 - ✅ **Variable capture**: `use()` clause with value semantics, auto-capture in arrow functions
 - ✅ **Built-in functions**:
-  - Array: `count`, `array_push`, `array_pop`, `in_array`, `array_merge`, `array_keys`, `array_values`, `array_sum`, `array_reverse`, `array_map`, `array_filter`, `array_reduce`
-  - String: `strlen`, `substr`, `str_replace`, `strtoupper`, `strtolower`, `trim`, `explode`, `implode`
-  - Math: `abs`, `max`, `min`, `pow`
+  - Array: `count`, `array_push`, `array_pop`, `in_array`, `array_merge`, `array_keys`, `array_values`, `array_sum`, `array_reverse`, `array_map`, `array_filter`, `array_reduce`, `array_slice`, `array_unique`, `array_search`, `array_key_exists`, `array_combine`, `array_flip`, `array_fill`, `range`, `array_diff`, `array_intersect`, `sort`, `rsort`, `ksort`, `usort`, `array_chunk`, `array_pad`, `array_column`, `array_splice`
+  - String: `strlen`, `substr`, `str_replace`, `strtoupper`, `strtolower`, `trim`, `explode`, `implode`, `str_repeat`, `strpos`, `str_pad`, `ltrim`, `rtrim`, `htmlspecialchars`, `strrev`, `number_format`, `ord`, `chr`, `sha1`, `base64_encode`, `base64_decode`, `urlencode`, `urldecode`
+  - Math: `abs`, `max`, `min`, `pow`, `ceil`, `floor`, `round`, `rand`, `sqrt`
+  - JSON: `json_encode`, `json_decode`
+  - Regex: `preg_match`, `preg_match_all`, `preg_replace`, `preg_split`
+  - File: `mkdir`, `file_exists`, `file_get_contents`, `file_put_contents`, `is_dir`, `is_file`, `copy`, `rename`, `unlink`, `rmdir`, `basename`, `dirname`, `pathinfo`, `fileperms`, `filesize`, `chmod`
+  - Type/Other: `gettype`, `is_int`, `is_float`, `is_string`, `is_bool`, `is_null`, `is_array`, `is_object`, `intval`, `floatval`, `strval`, `boolval`, `sleep`, `time`, `microtime`, `date`, `bin2hex`, `hex2bin`, `md5`
 
 ### Object-Oriented Programming
 - ✅ **Classes**: Definition with properties and methods
@@ -70,6 +75,7 @@ This is an early-stage implementation that demonstrates the core architecture of
 
 ### I/O
 - ✅ **Output**: `echo` statement with multiple expressions
+- ✅ **File system**: `mkdir`, `file_exists`, `file_get_contents`, `file_put_contents`, `is_dir`, `is_file`, `copy`, `rename`, `unlink`, `rmdir`, `basename`, `dirname`, `pathinfo`, `fileperms`, `filesize`, `chmod`
 
 ### File Inclusion
 - ✅ **include/require**: `include`, `include_once`, `require`, `require_once`
@@ -89,6 +95,55 @@ This is an early-stage implementation that demonstrates the core architecture of
 - ✅ **Single-line**: `//`, `#`
 - ✅ **Multi-line**: `/* */`
 
+### PHP 8.x Modern Features
+- ✅ **Match expression**: `match ($x) { 1 => "one", default => "other" }`
+- ✅ **Named arguments**: `function_call(name: "value", other: 42)`
+- ✅ **Readonly properties**: `public readonly string $name;`
+- ✅ **Constructor property promotion**: `public function __construct(public string $name, public int $age) {}`
+- ✅ **Enumerations (Enums)**: Pure enums, backed enums (string/int), `->value`, `::from()`, `::tryFrom()`
+- ✅ **Attributes**: `#[Attr]` syntax with reflection support
+
+### Expressions & Operators
+- ✅ **Compound assignment**: `+=`, `-=`, `*=`, `/=`, `%=`, `.=` 
+- ✅ **Increment/decrement**: `++$x`, `$x++`, `--$x`, `$x--` (as expressions)
+- ✅ **Null coalescing**: `??`, chained `??` (`$a ?? $b ?? $c`)
+- ✅ **Spaceship operator**: `<=>`
+- ✅ **Array append**: `$arr[] = $value`
+- ✅ **Property/array append compound**: `$arr[] += 1`
+
+### Control Flow
+- ✅ **Switch/case**: `switch`, `case`, `default` with fall-through and break
+- ✅ **Do-while loop**: `do { ... } while ($cond);`
+- ✅ **Type casting**: `(int)`, `(float)`, `(string)`, `(bool)`, `(array)`, `(object)`
+- ✅ **instanceof**: Type checking for objects
+- ✅ **Constants**: `const` declarations in classes and global scope
+- ✅ **global keyword**: Access global scope from functions
+- ✅ **isset/empty/unset**: Variable state checking and deletion
+
+### String & Variables
+- ✅ **String interpolation**: `"Hello $name"`, `"{$obj->prop}"`, `"${var}"`
+- ✅ **List destructuring**: `list($a, $b) = $arr;`, `[$a, $b] = $arr;`
+- ✅ **For loop multi-expression**: `for ($i = 0, $j = 10; ...)`
+- ✅ **Complex string interpolation**: `"{$obj->prop} = $value"`, nested expressions
+
+### Standard Library
+- ✅ **JSON**: `json_encode`, `json_decode` with options
+- ✅ **Regex**: `preg_match`, `preg_match_all`, `preg_replace`, `preg_split`
+- ✅ **Date/Time**: `time`, `microtime`, `date`
+- ✅ **Hashing**: `md5`, `sha1`, `bin2hex`, `hex2bin`
+- ✅ **Encoding**: `base64_encode`, `base64_decode`, `urlencode`, `urldecode`
+
+### Web Server SAPI
+- ✅ **Built-in server**: `rphp serve --port 8080 --docroot ./public`
+- ✅ **Static file serving**: CSS, JS, images served directly
+- ✅ **PHP routing**: `.php` files executed through the interpreter
+- ✅ **Extension support**: SQLite, MySQL extensions available in server mode
+- ✅ **Config file**: `rphp.toml` for project-level configuration
+
+### Extensions
+- ✅ **SQLite**: `db_query()`, `db_execute()`, `db_last_insert_id()`, `db_row_count()`
+- ✅ **MySQL**: (via `mysql` feature flag, using sqlx)
+
 ## Architecture
 
 The interpreter follows the classic compilation pipeline:
@@ -106,25 +161,42 @@ PHP Source → Lexer → Tokens → Parser → AST → Compiler → Opcodes → 
   - Loop context tracking for break/continue
   - Jump target patching
 - **`src/zend/vm/`**: Virtual machine that executes opcodes
-  - `vm.rs`: Main VM execution engine (1122 lines)
+  - `vm.rs`: Main VM execution engine
   - `operations.rs`: Generic arithmetic operations
   - `builtins/`: Modular builtin function implementation
     - `mod.rs`: Central dispatcher
     - `arrays.rs`: Array functions
     - `strings.rs`: String functions
     - `math.rs`: Math functions
+    - `json.rs`: JSON encoding/decoding
+    - `regex.rs`: Regular expression functions
+    - `files.rs`: File system operations
+    - `types.rs`: Type checking and conversion
 - **`src/zend/types/`**: Zval and PHP type system
 - **`src/error/`**: Error handling with line number tracking
 - **`src/ext/`**: Extension system
+  - `sqlite/`: SQLite database extension
+  - `mysql/`: MySQL database extension
 - **`src/sapi/`**: Server API layer
+  - `server.rs`: axum-based web server
+  - `config.rs`: `rphp.toml` configuration loader
 
 ## Building
 
 Requires Rust 1.70 or later.
 
 ```bash
-# Build the project
+# Build the project (default features)
 cargo build
+
+# Build with SQLite support
+cargo build --features sqlite
+
+# Build with MySQL support
+cargo build --features mysql
+
+# Optimized build
+cargo build --release
 
 # Or use make
 make build
@@ -132,13 +204,46 @@ make build
 
 ## Running
 
+### CLI Mode
+
 ```bash
 # Run a PHP script
-cargo run <script.php>
+cargo run -- <script.php>
+
+# Run with a specific feature
+cargo run --features sqlite -- <script.php>
 
 # Or use make
 make run FILE=<script.php>
 ```
+
+### Web Server Mode
+
+```bash
+# Start the built-in web server (default: 127.0.0.1:8080)
+cargo run --features sqlite -- serve --docroot ./demo
+
+# Custom port and host
+cargo run --features sqlite -- serve --port 3000 --host 0.0.0.0 --docroot ./demo
+```
+
+Then open `http://127.0.0.1:8080` in your browser.
+
+### Demo BBS
+
+The project includes a demo forum application in the `demo/` directory:
+
+```bash
+# Start the demo server
+cargo run --features sqlite -- serve --docroot demo
+```
+
+The demo features:
+- User registration and login with session-based auth
+- Creating and viewing forum posts
+- SQLite database with auto-created tables
+- Pagination, HTML templates, and CSS styling
+- Configuration via `demo/rphp.toml`
 
 ## Testing
 
@@ -157,18 +262,21 @@ cargo run tests/fixtures/04_if_true.php
 
 ### Test Results
 
-Current test status: **68/68 passing** (100%)
+Current test status: **108/108 passing** (100%)
 
 ✅ All features tested and working:
 - Basic arithmetic and expressions
 - Conditional statements (if/else/elseif)
 - All comparison and logical operators
-- While, for, and foreach loops
+- While, for, foreach, and do-while loops
 - Break and continue statements
+- Switch/case with fall-through and break
 - String operations and concatenation
+- String interpolation (`"$var"`, `"{$obj->prop}"`)
 - Arrays (indexed and associative)
-- Array manipulation functions
-- Higher-order array functions (map, filter, reduce)
+- Array manipulation functions (20+ functions)
+- Higher-order array functions (map, filter, reduce, usort)
+- Array sorting (sort, rsort, ksort)
 - User-defined functions with parameters and returns
 - Classes with inheritance
 - Object properties and methods
@@ -180,6 +288,7 @@ Current test status: **68/68 passing** (100%)
   - Property types
   - Nullable types
   - Union types
+  - Mixed and void types
 - **Abstract classes and interfaces**
   - Abstract class declarations
   - Abstract method declarations
@@ -192,7 +301,7 @@ Current test status: **68/68 passing** (100%)
   - Trait method/property flattening at compile time
   - Class overrides trait methods
   - Trait methods override parent class methods
-- **Closures and anonymous functions (NEW)**
+- **Closures and anonymous functions**
   - Traditional anonymous functions with `function() {}`
   - Arrow functions with `fn() =>`
   - Variable capture with `use()` clause
@@ -206,7 +315,6 @@ Current test status: **68/68 passing** (100%)
   - Custom exception classes with inheritance
   - Multi-catch with | operator
   - Stack unwinding across function calls
-- Built-in functions (21 functions across arrays, strings, math)
 - **Include/Require**
   - Basic file inclusion with functions and classes
   - require_once deduplication
@@ -215,6 +323,32 @@ Current test status: **68/68 passing** (100%)
   - Namespace-qualified class instantiation
   - Use imports with alias support
   - Global fallback for built-in functions
+- **Expression extensions**
+  - Compound assignment (`+=`, `-=`, `.=` etc.)
+  - Increment/decrement as expressions
+  - Null coalescing (`??`) with chaining
+  - Spaceship operator (`<=>`)
+  - Array append (`$arr[] =`)
+- **Advanced control flow**
+  - Type casting (`(int)`, `(string)`, etc.)
+  - instanceof operator
+  - Class constants
+  - global keyword
+  - isset/empty/unset
+  - list destructuring
+- **Standard library**
+  - JSON: `json_encode`, `json_decode`
+  - Regex: `preg_match`, `preg_replace`, `preg_split`
+  - File: `mkdir`, `file_get_contents`, `file_put_contents`, etc.
+  - Type checking: `gettype`, `is_int`, `is_string`, etc.
+  - Hashing: `md5`, `sha1`, `base64_encode/decode`
+- **PHP 8.x features**
+  - Match expression
+  - Named arguments
+  - Readonly properties
+  - Constructor property promotion
+  - Enumerations (pure and backed)
+  - Attributes
 
 See `tests/README.md` for detailed test documentation.
 
@@ -231,8 +365,80 @@ echo $z;  // Output: 30
 ```
 
 ```bash
-$ cargo run test.php
+$ cargo run -- test.php
 30
+```
+
+### Match Expression (PHP 8.0+)
+
+```php
+<?php
+$status = 2;
+$result = match ($status) {
+    1 => "pending",
+    2 => "active",
+    default => "unknown",
+};
+echo $result;  // Output: active
+```
+
+### Constructor Property Promotion (PHP 8.0+)
+
+```php
+<?php
+class User {
+    public function __construct(
+        public string $name,
+        public int $age,
+        private ?string $email = null,
+    ) {}
+
+    public function getInfo(): string {
+        return $this->name . " is " . $this->age;
+    }
+}
+
+$user = new User("Alice", 30);
+echo $user->getInfo();  // Output: Alice is 30
+```
+
+### Enums (PHP 8.1+)
+
+```php
+<?php
+enum Status {
+    case Pending;
+    case Active;
+    case Inactive;
+}
+
+echo Status::Active->name;  // Output: Active
+```
+
+### Readonly Properties (PHP 8.1+)
+
+```php
+<?php
+class User {
+    public function __construct(
+        public readonly string $name,
+    ) {}
+}
+
+$user = new User("Alice");
+echo $user->name;  // Output: Alice
+```
+
+### Named Arguments (PHP 8.0+)
+
+```php
+<?php
+function greet(string $name, string $greeting = "Hello"): string {
+    return $greeting . ", " . $name;
+}
+
+echo greet(name: "Alice");              // Output: Hello, Alice
+echo greet(greeting: "Hi", name: "Bob"); // Output: Hi, Bob
 ```
 
 ### Conditional Statements
@@ -377,23 +583,23 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 - ✅ Error reporting with line numbers
 - ✅ VM refactoring for maintainability
 
-**Status**: All 49 tests passing
+**Status**: All tests passing
 
 ### Phase 2: Language Completeness ✅ (Completed)
-- ✅ **Static properties and methods** (Completed)
-- ✅ **Type declarations** (Completed)
+- ✅ **Static properties and methods**
+- ✅ **Type declarations**
   - Parameter type declarations: `function foo(int $x, string $y)`
   - Return type declarations: `function foo(): int`
   - Property type declarations: `public int $age;`
   - Nullable types: `?int`, `?string`
   - Union types: `int|string`, `int|float`
   - Built-in types: `int`, `float`, `string`, `bool`, `array`, `object`, `void`, `mixed`
-- ✅ **Abstract classes and interfaces** (Completed)
-- ✅ **Anonymous functions and closures** (Completed)
-- ✅ **Traits** (Completed)
-- ✅ **Namespaces** (Completed)
-- ✅ **use/import statements** (Completed)
-- ✅ **include/require** (Completed)
+- ✅ **Abstract classes and interfaces**
+- ✅ **Anonymous functions and closures**
+- ✅ **Traits**
+- ✅ **Namespaces**
+- ✅ **use/import statements**
+- ✅ **include/require**
 
 ### Phase 3: Exception Handling ✅ (Completed)
 - ✅ try/catch/finally blocks
@@ -401,33 +607,42 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 - ✅ Exception class hierarchy (built-in Exception + custom subclasses)
 - ✅ Multi-catch support
 - ✅ Stack unwinding across function/method calls
-- Error to exception conversion
 
-### Phase 4: PHP 8.x Modern Features
-- Named arguments
-- Union types
-- Match expressions
-- Enums
-- Readonly properties
-- Constructor property promotion
-- Attributes
+### Phase 4: PHP 8.x Modern Features ✅ (Completed)
+- ✅ Match expression (`match ($x) { 1 => "one" }`)
+- ✅ Named arguments (`func(name: "value")`)
+- ✅ Readonly properties (`public readonly string $name`)
+- ✅ Constructor property promotion (`public function __construct(public string $name)`)
+- ✅ Enumerations (pure and backed enums)
+- ✅ Attributes (`#[Attr]`)
 
-### Phase 5: Standard Library Extension
-- File system operations (fopen, fread, fwrite, etc.)
-- Network operations (curl, sockets)
-- JSON support (json_encode, json_decode)
-- Regular expressions (preg_match, preg_replace)
-- Date/time handling (date, time, strtotime)
-- Database abstraction (PDO)
+### Phase 5: Standard Library Extension ✅ (Mostly Completed)
+- ✅ File system operations (`mkdir`, `file_get_contents`, `file_put_contents`, etc.)
+- ✅ JSON support (`json_encode`, `json_decode`)
+- ✅ Regular expressions (`preg_match`, `preg_replace`, `preg_split`)
+- ✅ Date/time handling (`date`, `time`, `microtime`)
+- ✅ Hashing (`md5`, `sha1`, `base64_encode/decode`)
+- ✅ Type checking and conversion (15+ functions)
+- ✅ Extended array functions (sort, ksort, usort, array_chunk, etc.)
+- ✅ Extended string functions (str_pad, number_format, htmlspecialchars, etc.)
+- ⏳ Network operations (curl, sockets)
+- ✅ Database support (SQLite extension, MySQL via feature flag)
 
-### Phase 6: Performance Optimization
+### Phase 6: Web Server SAPI ✅ (Completed)
+- ✅ Built-in axum-based web server
+- ✅ Static file serving
+- ✅ PHP script routing
+- ✅ `rphp.toml` configuration
+- ✅ Extension support in server mode
+
+### Phase 7: Performance Optimization
 - Opcode caching
 - Constant folding and dead code elimination
 - Inline caching for property access
 - JIT compilation (experimental)
 - Memory pool optimization
 
-### Phase 7: Production Ready
+### Phase 8: Production Ready
 - CGI/FastCGI SAPI
 - Web server integration (Nginx, Apache)
 - Configuration system (php.ini parsing)
@@ -438,10 +653,10 @@ See `docs/plans/2026-02-27-rphp-design.md` for detailed design documentation.
 
 1. **No reference support**: Variables are copied by value, not reference (no `&$var`)
 2. **No variadic functions**: `...$args` syntax not yet implemented
-3. **No static analysis**: Type errors only detected at runtime
-4. **Limited error context**: Error messages could provide more detailed context
-5. **No superglobals**: `$_GET`, `$_POST`, `$_SERVER`, etc. not available (CLI only)
-6. **Memory management**: Cycle detection GC not implemented (simple reference counting only)
+3. **Memory management**: Cycle detection GC not implemented (simple reference counting only)
+4. **No error-to-exception conversion**: `set_error_handler`, etc. not available
+5. **Foreach limitations**: Optimized for numeric arrays (associative iteration works but uses numeric indices)
+6. **No superglobals**: `$_GET`, `$_POST`, `$_SESSION` etc. are partially available through the web server SAPI (`$_SERVER`, `$_GET`, `$_POST` in server mode)
 
 ## Contributing
 

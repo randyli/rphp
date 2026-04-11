@@ -18,10 +18,10 @@ if ($method === "POST") {
         }
     }
     if ($action === "insert") {
-        $name = $_POST["name"] ?? "";
-        $email = $_POST["email"] ?? "";
-        if (strlen($name) > 0) {
-            $affected = db_execute("INSERT INTO users (name, email) VALUES (?, ?)", [$name, $email]);
+        $title = $_POST["title"] ?? "";
+        $content = $_POST["content"] ?? "";
+        if (strlen($title) > 0 && strlen($content) > 0) {
+            $affected = db_execute("INSERT INTO posts (user_id, title, content) VALUES (?, ?, ?)", [1, $title, $content]);
             $id = db_last_insert_id();
             $insert_result = "Inserted " . $affected . " row(s), last ID = " . $id;
         }
@@ -39,11 +39,11 @@ if ($method === "POST") {
 <body>
     <nav>
         <div class="nav-inner">
-            <a href="/" class="logo">RPHP</a>
+            <a href="/" class="logo">RPHP BBS</a>
             <div class="nav-links">
-                <a href="/">Home</a>
-                <a href="/about.php">About</a>
-                <a href="/greet.php">Greet</a>
+                <a href="/">Posts</a>
+                <a href="/login.php">Login</a>
+                <a href="/register.php">Register</a>
                 <a href="/db.php">Database</a>
             </div>
         </div>
@@ -51,7 +51,7 @@ if ($method === "POST") {
 
     <header class="hero">
         <h1><?php echo $page_title; ?></h1>
-        <p>MySQL extension with connection pooling.</p>
+        <p>SQLite extension with local file storage.</p>
     </header>
 
     <main>
@@ -61,7 +61,7 @@ if ($method === "POST") {
                 <input type="hidden" name="action" value="query">
                 <div class="form-group">
                     <label>SQL Query</label>
-                    <input type="text" name="sql" placeholder="SELECT * FROM users LIMIT 10" required>
+                    <input type="text" name="sql" placeholder="SELECT * FROM posts LIMIT 10" required>
                 </div>
                 <button type="submit" class="btn">Execute</button>
             </form>
@@ -82,16 +82,16 @@ if ($method === "POST") {
         </section>
 
         <section class="card full-width">
-            <h2>Insert a User</h2>
+            <h2>Insert a Post</h2>
             <form method="POST" action="/db.php">
                 <input type="hidden" name="action" value="insert">
                 <div class="form-group">
-                    <label>Name</label>
-                    <input type="text" name="name" placeholder="Alice" required>
+                    <label>Title</label>
+                    <input type="text" name="title" placeholder="Hello World" required>
                 </div>
                 <div class="form-group">
-                    <label>Email</label>
-                    <input type="text" name="email" placeholder="alice@example.com">
+                    <label>Content</label>
+                    <textarea name="content" rows="3" placeholder="Post content..."></textarea>
                 </div>
                 <button type="submit" class="btn">Insert</button>
             </form>
@@ -102,18 +102,17 @@ if ($method === "POST") {
 
         <section class="card full-width">
             <h2>How It Works</h2>
-            <p>This page uses RPHP's extension system. The MySQL extension provides four PHP functions:</p>
+            <p>This page uses RPHP's extension system. The SQLite extension provides four PHP functions:</p>
             <ul>
                 <li><code>db_query($sql, $params)</code> - Execute a SELECT query, returns array of rows</li>
                 <li><code>db_execute($sql, $params)</code> - Execute INSERT/UPDATE/DELETE, returns affected row count</li>
                 <li><code>db_last_insert_id()</code> - Get the last auto-increment ID</li>
                 <li><code>db_row_count()</code> - Get the last affected row count</li>
             </ul>
-            <p>The connection pool is shared across all requests at the server level. Enable it in <code>rphp.toml</code>:</p>
-            <pre>[extensions.mysql]
+            <p>The database file is created automatically in the document root. Enable it in <code>rphp.toml</code>:</p>
+            <pre>[extensions.sqlite]
 enabled = true
-url = "mysql://user:pass@localhost/dbname"
-max_connections = 10</pre>
+path = "rphp.db"</pre>
         </section>
     </main>
 

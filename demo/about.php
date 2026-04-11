@@ -1,17 +1,40 @@
 <?php
 $page_title = "About RPHP";
 
+enum MilestonePhase: int {
+    case Lexer = 1;
+    case Compiler = 2;
+    case Functions = 3;
+    case Closures = 4;
+    case Traits = 5;
+    case Server = 6;
+}
+
+class Milestone {
+    public $phase;
+    public $label;
+
+    public function __construct(MilestonePhase $phase, string $label) {
+        $this->phase = $phase;
+        $this->label = $label;
+    }
+
+    public function display(): string {
+        return "Phase " . $this->phase->value . ": " . $this->label;
+    }
+}
+
 $milestones = [
-    "Lexer & Parser",
-    "Compiler & VM",
-    "Functions & Classes",
-    "Closures & Exceptions",
-    "Traits & Namespaces",
-    "HTTP Server"
+    new Milestone(MilestonePhase::Lexer, "Lexer & Parser"),
+    new Milestone(MilestonePhase::Compiler, "Compiler & VM"),
+    new Milestone(MilestonePhase::Functions, "Functions & Classes"),
+    new Milestone(MilestonePhase::Closures, "Closures & Exceptions"),
+    new Milestone(MilestonePhase::Traits, "Traits & Namespaces"),
+    new Milestone(MilestonePhase::Server, "HTTP Server"),
 ];
 
 $stats_labels = ["Language", "Test Cases", "LOC", "Built-in Functions"];
-$stats_values = ["Rust", "96", "~10000", "25+"];
+$stats_values = ["Rust", "108", "~10000", "25+"];
 $stats_count = count($stats_labels);
 ?>
 <!DOCTYPE html>
@@ -52,9 +75,9 @@ $stats_count = count($stats_labels);
         <section class="card full-width">
             <h2>Development Milestones</h2>
             <ul>
-<?php $idx = 1; foreach ($milestones as $m) { ?>
-                <li>Phase <?php echo $idx; ?>: <?php echo $m; ?></li>
-<?php $idx++; } ?>
+<?php foreach ($milestones as $m) { ?>
+                <li><?php echo $m->display(); ?></li>
+<?php } ?>
             </ul>
         </section>
 
@@ -75,6 +98,7 @@ $stats_count = count($stats_labels);
                 <li>Traits & Interfaces</li>
                 <li>Exceptions</li>
                 <li>Namespaces</li>
+                <li>PHP 8: Match, Enums, Readonly, Named Args</li>
             </ul>
         </section>
 

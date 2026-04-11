@@ -16,8 +16,7 @@ if ($method === "POST") {
 
     if (strlen($title) < 1) {
         $error = "Title is required.";
-    }
-    if (strlen($content) < 1) {
+    } elseif (strlen($content) < 1) {
         $error = "Content is required.";
     }
 

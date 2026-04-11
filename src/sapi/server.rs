@@ -21,7 +21,11 @@ struct AppState {
 
 /// Build extensions must be called within a tokio runtime context
 /// so that connection pools are bound to the correct I/O driver.
-pub async fn build_extensions_async(config: &RphpConfig) -> Vec<Arc<dyn Extension>> {
+#[allow(unused_variables)]
+pub async fn build_extensions_async(
+    config: &RphpConfig,
+    docroot: &PathBuf,
+) -> Vec<Arc<dyn Extension>> {
     #[allow(unused_mut)]
     let mut extensions: Vec<Arc<dyn Extension>> = Vec::new();
 
@@ -58,6 +62,33 @@ pub async fn build_extensions_async(config: &RphpConfig) -> Vec<Arc<dyn Extensio
             "mysql" => {
                 eprintln!("Warning: mysql extension enabled in rphp.toml but binary was not compiled with --features mysql");
             }
+            #[cfg(feature = "sqlite")]
+            "sqlite" => {
+                let path_str = ext_config
+                    .settings
+                    .get("path")
+                    .cloned()
+                    .unwrap_or_else(|| "rphp.db".to_string());
+                let db_path = if std::path::Path::new(&path_str).is_absolute() {
+                    path_str
+                } else {
+                    docroot.join(&path_str).to_string_lossy().to_string()
+                };
+                match crate::ext::sqlite::SqliteExtension::new(&db_path) {
+                    Ok(ext) => {
+                        eprintln!("Extension loaded: sqlite (db={})", db_path);
+                        extensions.push(Arc::new(ext));
+                    }
+                    Err(e) => {
+                        eprintln!("Error: failed to open SQLite '{}': {}", db_path, e);
+                        std::process::exit(1);
+                    }
+                }
+            }
+            #[cfg(not(feature = "sqlite"))]
+            "sqlite" => {
+                eprintln!("Warning: sqlite extension enabled in rphp.toml but binary was not compiled with --features sqlite");
+            }
             _ => {
                 eprintln!("Warning: unknown extension '{}' in rphp.toml", name);
             }
@@ -77,7 +108,7 @@ pub fn start_server(host: &str, port: u16, docroot: &str, config: RphpConfig) {
 
         // Build extensions inside the server runtime so connection pools
         // are bound to this runtime's I/O driver.
-        let extensions = build_extensions_async(&config).await;
+        let extensions = build_extensions_async(&config, &docroot).await;
 
         let state = Arc::new(AppState {
             docroot: docroot.clone(),

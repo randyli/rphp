@@ -6,6 +6,9 @@ use crate::zend::types::Zval;
 #[cfg(feature = "mysql")]
 pub mod mysql;
 
+#[cfg(feature = "sqlite")]
+pub mod sqlite;
+
 /// Extension trait — shared across all VM instances (must be Send+Sync).
 ///
 /// Extensions live at the server level as `Arc<dyn Extension>` and are

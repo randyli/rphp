@@ -3,9 +3,10 @@ $page_title = "Home";
 require "includes/auth.php";
 
 $page = intval($_GET["page"] ?? "1");
-if ($page < 1) {
-    $page = 1;
-}
+$page = match (true) {
+    $page < 1 => 1,
+    default => $page,
+};
 $per_page = 10;
 $offset = ($page - 1) * $per_page;
 
@@ -45,13 +46,16 @@ require "includes/header.php";
 <?php } ?>
             </div>
 <?php } ?>
-<?php if ($total > $per_page) { ?>
+<?php
+$has_prev = $page > 1;
+$has_next = ($offset + $per_page) < $total;
+if ($has_prev || $has_next) { ?>
             <div class="pagination">
-<?php if ($page > 1) { ?>
+<?php if ($has_prev) { ?>
                 <a href="/?page=<?php echo $page - 1; ?>" class="btn btn-sm">Previous</a>
 <?php } ?>
                 <span class="page-info">Page <?php echo $page; ?></span>
-<?php if ($offset + $per_page < $total) { ?>
+<?php if ($has_next) { ?>
                 <a href="/?page=<?php echo $page + 1; ?>" class="btn btn-sm">Next</a>
 <?php } ?>
             </div>

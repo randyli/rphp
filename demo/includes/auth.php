@@ -1,6 +1,13 @@
 <?php
-// Auth helper functions for BBS
-// Provides: get_current_user(), create_session(), check_auth()
+// Auth helper functions for BBS (PHP 8.x modernized)
+// Uses: Enums, Match expression for status
+
+// User role enum
+enum UserRole: string {
+    case Guest = 'guest';
+    case Member = 'member';
+    case Admin = 'admin';
+}
 
 function make_token($username, $timestamp) {
     $raw = $username . "_" . $timestamp . "_" . rand(100000, 999999);
@@ -15,6 +22,7 @@ function hash_password($password) {
 $current_user = "";
 $current_user_id = 0;
 $bbs_token = $_COOKIE["bbs_token"] ?? "";
+
 if (strlen($bbs_token) > 0) {
     $now = time();
     $sess = db_query("SELECT s.user_id, u.username FROM sessions s JOIN users u ON s.user_id = u.id WHERE s.token = ? AND s.expires_at > ?", [$bbs_token, $now]);

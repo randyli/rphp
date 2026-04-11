@@ -18,11 +18,9 @@ if ($method === "POST") {
 
     if (strlen($username) < 2) {
         $error = "Username must be at least 2 characters.";
-    }
-    if (strlen($password) < 4) {
+    } elseif (strlen($password) < 4) {
         $error = "Password must be at least 4 characters.";
-    }
-    if ($password !== $password2) {
+    } elseif ($password !== $password2) {
         $error = "Passwords do not match.";
     }
 
